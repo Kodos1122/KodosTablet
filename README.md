@@ -32,3 +32,11 @@ Streaming uses **Sunshine** (host) and **Moonlight** (client), so video is hardw
 5. Verify the host any time: `scripts/verify-host.ps1`.
 
 See `ARCHITECTURE.md` for design and limits.
+
+## Universal self-learning skills (v0.7.0)
+KODOS learns a task once with Claude or Codex, stores it as a **parameterised skill**, and runs it again with **no AI** (no model call, no screenshot analysis): accessibility labels + Android intents only.
+- Say or type `teach: open YouTube, search for lofi and play the first result` → the AI does it, then writes `youtube.search_and_play` with `{{query}}`, trigger phrases and tests.
+- Next time `play jazz on YouTube` is matched locally (trigger text → parameter), executed by the deterministic workflow engine, and verified (`expect` marker, foreground-app guard, retries, 90 s timeout, automatic recovery, cancellable with STOP).
+- A new skill is only trusted after the app replays its tests itself; another engine can verify it independently (Library → QA), and a failed QA or a broken workflow triggers the Repairer, then re-verification. Old versions are kept (5).
+- Library (KODOS app → *Open library*): skills per app, agents (Orchestrator, Learner, Skill Builder, Repairer, Optimizer, QA — loaded into a prompt only when needed), app learning (new installs are detected; auto-learn is off by default), usage (AI calls vs calls avoided, success rate, speed).
+- Safety: skills are declarative (open_app, tap, tap_match, type `{{param}}`, press_enter, scroll, back, wait, assert, run) — no scripts. Send/pay/delete-type taps are refused in skills and always need a live confirmation. `INSTRUCTIONS.md`, `AGENTS.md`, `CLAUDE.md`, `SECURITY.md` are user-owned; agents cannot write them.

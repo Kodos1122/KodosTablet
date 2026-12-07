@@ -41,7 +41,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("AI that sees and controls your screen  ·  v0.6.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("AI that sees and controls your screen  ·  v0.7.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- Voice call ----
@@ -127,6 +127,11 @@ class MainActivity : Activity() {
             addView(button("New token") { McpServer.rotateToken(this@MainActivity); McpServer.stop(); KodosAccessibilityService.instance?.overlayController()?.startMcp(); mcpRender() }, lp().margins(this@MainActivity, t = 8))
         }
         mcpRender(); termuxRender()
+        val libCard = card().apply {
+            addView(cardTitle("📚", "Skill library · agents · learning"))
+            addView(label("Skills Claude and Codex learned, the agents that build and repair them, apps to learn, and how many AI calls were avoided.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
+            addView(button("Open library", "primary") { startActivity(Intent(this@MainActivity, LibraryActivity::class.java)) }, lp().margins(this@MainActivity, t = 16))
+        }
 
         // ---- System status ----
         a11y = statusRow("Accessibility", "Enable") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -146,7 +151,7 @@ class MainActivity : Activity() {
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf<View>(header, connectCard, callCard, keysCard, mcpCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
+            listOf<View>(header, connectCard, callCard, libCard, keysCard, mcpCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
         }
         val frame = FrameLayout(this).apply { addView(column, FrameLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) }
         val scroll = ScrollView(this).apply {

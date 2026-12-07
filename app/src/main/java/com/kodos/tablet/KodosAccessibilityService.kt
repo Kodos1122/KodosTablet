@@ -36,6 +36,30 @@ class KodosAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         overlay = OverlayController(this).also { it.show() }
+        registerTestHook()
+        registerReceiver(object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: Intent?) {
+                if (i?.getBooleanExtra(Intent.EXTRA_REPLACING, false) == true) return
+                i?.data?.schemeSpecificPart?.let { overlay?.onNewApp(it) }
+            }
+        }.also { pkgReceiver = it }, android.content.IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") })
+    }
+    private var pkgReceiver: android.content.BroadcastReceiver? = null
+    private var testReceiver: android.content.BroadcastReceiver? = null
+
+    /** Test hook, usable only from `adb shell` (guarded by the DUMP permission, which no ordinary app holds):
+     *  am broadcast -a com.kodos.tablet.TEST --es cmd "play lofi on youtube"   (same path as typing it) */
+    private fun registerTestHook() {
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: Intent?) { i?.getStringExtra("cmd")?.let { overlay?.runTyped(it.replace('+', ' ')) } }
+        }
+        testReceiver = r
+        androidx_register(r)
+    }
+    private fun androidx_register(r: android.content.BroadcastReceiver) {
+        val f = android.content.IntentFilter("com.kodos.tablet.TEST")
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, "android.permission.DUMP", null, android.content.Context.RECEIVER_EXPORTED)
+        else registerReceiver(r, f, "android.permission.DUMP", null)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -55,6 +79,8 @@ class KodosAccessibilityService : AccessibilityService() {
     override fun onInterrupt() { overlay?.agent?.stop() }
 
     override fun onDestroy() {
+        testReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        pkgReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         overlay?.hide(); overlay = null
         if (instance === this) instance = null
         super.onDestroy()
@@ -202,6 +228,15 @@ class KodosAccessibilityService : AccessibilityService() {
     suspend fun tapFirstMatching(hints: List<String>): String? {
         val s = snapshot() ?: return null
         val item = s.items.firstOrNull { it.clickable && it.label.isNotBlank() && hints.any { h -> it.label.contains(h, true) } } ?: return null
+        return if (tapAt(item.bounds.exactCenterX(), item.bounds.exactCenterY())) item.label else null
+    }
+
+    fun tapMatchPeek(re: Regex, skip: Regex?): String? = snapshot()?.items?.firstOrNull { it.clickable && it.label.isNotBlank() && re.containsMatchIn(it.label) && (skip == null || !skip.containsMatchIn(it.label)) }?.label
+
+    /** Taps the first visible tappable element whose label matches [re] (and not [skip]); returns its label, or null. */
+    suspend fun tapMatch(re: Regex, skip: Regex?): String? {
+        val sn = snapshot() ?: return null
+        val item = sn.items.firstOrNull { it.clickable && it.label.isNotBlank() && re.containsMatchIn(it.label) && (skip == null || !skip.containsMatchIn(it.label)) } ?: return null
         return if (tapAt(item.bounds.exactCenterX(), item.bounds.exactCenterY())) item.label else null
     }
 

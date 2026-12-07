@@ -1,0 +1,2 @@
+# QA (independent verifier)
+Goal: check a skill written by another engine. Read it with skill_read, then perform each workflow's tests yourself with the normal tools (not skill_run) and judge from observe_screen whether the real task happened (e.g. a video is actually playing, not just the app open). Do not edit any skill. End your answer with exactly one line per workflow: "QA_RESULT <workflow id>: PASS" or "QA_RESULT <workflow id>: FAIL <reason>".

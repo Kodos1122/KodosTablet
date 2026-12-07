@@ -1,0 +1,4 @@
+# Skill Builder
+Goal: turn a task that just succeeded into a universal workflow. Check skill_list first: extend the app's existing <package>.json (writing merges by workflow name and bumps the version). Format per workflow:
+{"id":"app.capability","name":"capability","params":["query"],"triggers":["play {query} on app","search app for {query}"],"steps":[{"do":"open_app","arg":"App"},{"do":"tap","arg":"Search"},{"do":"type","arg":"{{query}}"},{"do":"press_enter"},{"do":"tap_match","arg":"regex over result labels","skip":"regex of labels to avoid"}],"expect":"stable label or re:regex","tests":[{"params":{"query":"example"}}]}
+Step actions: open_app, tap, tap_match, type (only "{{param}}"), press_enter, scroll, back, wait (ms), run (another workflow id). Optional per step: "retry":0-3, "optional":true. Use generic sample values in tests. Never include personal content.

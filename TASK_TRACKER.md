@@ -148,3 +148,18 @@ Triggered by the user's report: asking for an email draft/send through Claude/Co
 - Tests: 46 unit tests pass.
 - NOT DONE / NOT VERIFIED: STOP killing the CLI process in Termux; a deliberate spoken command and hearing the TTS; per-engine RAM/CPU numbers; full regression of Realtime call and KODOS Connect after these changes; `cli/termux-setup.sh` end to end; learning apps other than YouTube/Gmail (Gmail skill written but not end-to-end verified); any real KODOS Connect stream.
 - SECURITY NOTE for the user: the Gmail inbox/home-screen widget shows what looks like an OpenRouter API key (`sk-or-v1-…`) in a message preview — rotate it. Claude/Codex can read whatever is on screen.
+
+## v0.7.0 — Universal Self-Learning Skill Engine (2026-12-07, verified on the TB351FU unless noted)
+Built: skill format v2 (parameterised workflows, `{param}` triggers, composition via `run`, versions + history, `expect`, `tests`), a deterministic local engine (accessibility labels/regex, no screenshots, retry/optional/skip, 90 s timeout, foreground-app guard, home+retry recovery), local trigger matching with parameter extraction, AI Repairer/Optimizer/QA roles (Claude or Codex), protected AGENTS/CLAUDE/INSTRUCTIONS/SECURITY.md, stats (AI calls, avoided, success rate, recoveries), and a Library screen (Skills / Agents / Apps / Usage + live log). 60 unit tests pass.
+Physical results (real, from `kodos.log`, `kodos_stats.xml`, `dumpsys media_session`):
+- Claude learned `youtube.search_and_play` (via `teach:`). App-side AI-free verification passed. Codex independent QA first FAILED (weak `expect`), the Repairer fixed it (v3), re-QA by Codex PASSED.
+- Clean sequential acceptance run, 5 different queries, `ai_calls` 6 → 6 (zero AI calls): ocean waves, chess openings, guitar tutorial, space documentary, rainy day lofi. Each played a matching video (media-session metadata). Times 16–29 s each (the 24–38 s figures include ~8 s idle wait).
+- Recovery: 4 of the 5 runs hit "no text field on screen" at the type step and recovered automatically (home + retry, no AI); `recovered` counter rose 19 → 23. The engine is therefore reliable but flaky on the first attempt; the search-box timing is not fixed.
+- An earlier self-repair (Claude wrote v4 after a failure, app re-verified and re-ran with no AI) was also observed.
+NOT DONE / NOT VERIFIED / DEVIATIONS:
+- Supabase sync is NOT implemented; only a draft schema `docs/supabase_skills.sql` (not applied — it needs the user's approval and project).
+- Per-skill six files (SKILL.md, INSTRUCTIONS.md, manifest/workflow/selectors/tests.json) are NOT separate files: one JSON per app package holds those sections, and SKILL.md is generated.
+- Not tested on device: Library UI visual check, new-app auto-discovery, Optimizer, QA by Claude, learning apps other than YouTube; the Gmail skill is unverified.
+- `expect` for YouTube is a weak marker; correctness of the played video was checked by media-session metadata, not by the skill.
+- The adb test hook (`com.kodos.tablet.TEST`) is guarded by the DUMP permission.
+- Reminder: rotate the OpenRouter key visible in the Gmail widget.

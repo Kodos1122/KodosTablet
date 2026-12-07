@@ -29,6 +29,7 @@ class ScreenTools(
             Def("scroll", "Scroll or swipe the screen.", mapOf("direction" to ("string" to "up, down, left or right")), listOf("direction")),
             Def("long_press", "Press and hold at screen coordinates (opens context menus / selects text).", mapOf("x" to ("number" to "x pixel"), "y" to ("number" to "y pixel")), listOf("x", "y")),
             Def("swipe", "Swipe/drag between two points (e.g. drag a slider, pull to refresh, switch pager page).", mapOf("x1" to ("number" to "start x"), "y1" to ("number" to "start y"), "x2" to ("number" to "end x"), "y2" to ("number" to "end y")), listOf("x1", "y1", "x2", "y2")),
+            Def("tap_match", "Tap the first visible tappable element whose label matches a regex (e.g. the first video result). Optional 'skip' regex excludes labels.", mapOf("pattern" to ("string" to "regex over element labels"), "skip" to ("string" to "optional regex of labels to skip")), listOf("pattern")),
             Def("press_enter", "Press the keyboard action key (Enter / Search / Send) in the focused text field.", emptyMap(), emptyList()),
             Def("list_apps", "List the installed launchable apps (names only).", emptyMap(), emptyList()),
             Def("go_back", "Press the Android back button.", emptyMap(), emptyList()),
@@ -64,7 +65,7 @@ class ScreenTools(
         val s = svc() ?: return "Error: accessibility service is not running."
         log("  🛠 $name ${a.toString().take(120)}")
         val fg = s.foregroundPackage()
-        if (name in setOf("tap", "tap_at", "type_text", "scroll", "long_press", "swipe", "press_enter") && KodosAccessibilityService.isBlocked(fg))
+        if (name in setOf("tap", "tap_match", "tap_at", "type_text", "scroll", "long_press", "swipe", "press_enter") && KodosAccessibilityService.isBlocked(fg))
             return "Refused: $fg is a protected app (banking, wallet or password manager)."
         val result: String = when (name) {
             "observe_screen" -> return s.outline()
@@ -83,6 +84,13 @@ class ScreenTools(
                 val at = s.labelAt(a.optDouble("x").toInt(), a.optDouble("y").toInt())
                 if (CommandParser.isSensitiveLabel(at) && !confirm("Tap the control at that spot ('${at.take(40)}')? This may send or commit something.")) return "The user declined. Do not retry."
                 if (s.tapAt(a.optDouble("x").toFloat(), a.optDouble("y").toFloat())) { s.settle(); "Tapped." } else return "Tap failed." }
+            "tap_match" -> {
+                val re = try { Regex(a.optString("pattern"), RegexOption.IGNORE_CASE) } catch (e: Exception) { return "Error: bad pattern." }
+                val skip = a.optString("skip").takeIf { it.isNotBlank() }?.let { try { Regex(it, RegexOption.IGNORE_CASE) } catch (e: Exception) { return "Error: bad skip pattern." } }
+                val lab = s.tapMatchPeek(re, skip) ?: return "No element matches '${a.optString("pattern")}'.\n" + s.outline(30)
+                if (CommandParser.isSensitiveLabel(lab) && !confirm("Tap '${lab.take(40)}'? This may send or commit something.")) return "The user declined. Do not retry."
+                val got = s.tapMatch(re, skip); if (got != null) { s.settle(); "Tapped '${got.take(60)}'." } else return "No element matches '${a.optString("pattern")}'."
+            }
             "long_press" -> {
                 if (s.unreadable()) return "Refused: this screen is not readable, so a coordinate tap would be blind. Go back or use open_app."
                 val at = s.labelAt(a.optDouble("x").toInt(), a.optDouble("y").toInt())
@@ -126,6 +134,7 @@ class ScreenTools(
             else -> return "Unknown tool '$name'."
         }
         currentCoroutineContext().ensureActive()
+        if (name.startsWith("tap") || name == "type_text" || name == "press_enter") log("     ↳ " + result.take(110))
         return result + "\n" + s.outline(30)
     }
 }

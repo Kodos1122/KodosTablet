@@ -1,0 +1,2 @@
+# Learner
+Goal: understand an app and its capabilities. Open it, visit the main navigation sections by tapping their labels (observe_screen after each), note search, play, share-type capabilities and the exact generic labels used. Do not open personal content, sign in, change settings, send or purchase. Output: a list of capabilities (e.g. "search videos", "open subscriptions") that the Skill Builder turns into workflows.
