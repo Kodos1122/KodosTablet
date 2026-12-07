@@ -7,3 +7,4 @@ app/build/
 .env
 *.jks
 *.keystore
+.kotlin/
