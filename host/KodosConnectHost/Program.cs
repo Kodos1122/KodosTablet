@@ -27,6 +27,8 @@ static class Program
     static int Main(string[] args)
     {
         bool silent = args.Contains("--silent");
+        if (args.Contains("--fix-firewall-elevated")) return Firewall.Apply();
+        if (args.Contains("--fix-firewall")) return Firewall.RequestFix() ? 0 : 1;
         if (args.Contains("--uninstall")) { ApplicationConfiguration.Initialize(); return Installer.Uninstall(silent); }
         if (Installer.IsSetupInvocation(args)) { ApplicationConfiguration.Initialize(); return Installer.Install(silent); }
         if (args.Contains("--diagnose")) { Console.WriteLine(Diagnostics.Report()); File.WriteAllText(Path.Combine(Root, "logs", "diagnostics.txt"), Diagnostics.Report()); return 0; }
@@ -62,6 +64,7 @@ class TrayContext : ApplicationContext
             Item("⛔ Emergency disconnect", EmergencyDisconnect),
             new ToolStripSeparator(),
             Item("Diagnostics…", () => MessageBox.Show(Diagnostics.Report(), "KODOS Connect diagnostics")),
+            Item("Fix firewall access (needs admin approval)…", () => MessageBox.Show(Firewall.RequestFix() ? "Firewall fixed: this PC now accepts KODOS Connect from your network and Tailscale." : "Not changed (approval declined).", "KODOS Connect")),
             Item("Open Sunshine settings (web UI)", () => Process.Start(new ProcessStartInfo("https://localhost:47990") { UseShellExecute = true })),
             Item("Open logs folder", () => Process.Start("explorer.exe", Path.GetDirectoryName(Program.LogFile))),
             _startup, new ToolStripSeparator(),
@@ -213,6 +216,7 @@ static class Diagnostics
         sb.AppendLine("Addresses: " + string.Join(", ", LocalIps()));
         sb.AppendLine("Ports (host listening): " + string.Join(", ", new[] { 47984, 47989, 47990, 48010 }.Where(Listening)));
         sb.AppendLine("Encryption: mandatory (lan_encryption_mode=2)");
+        sb.AppendLine("Firewall rules for Sunshine: " + Firewall.Status());
         sb.AppendLine("Warnings in log: " + LogLines().Count(l => l.Contains("Warning:")) + ", errors: " + LogLines().Count(l => l.Contains("Error:")));
         sb.AppendLine("Recording: off (never recorded)");
         return sb.ToString();

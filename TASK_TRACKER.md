@@ -85,3 +85,7 @@ Legend: DONE = observed here · BUILT = compiled/tested but not run against a ta
 ### 15 Delivery
 - DONE artifacts: KodosTablet-v0.3.0.apk, KodosConnect-v0.3.0.apk, KodosConnectHost-v0.3.0-Setup.exe (local only; 98 MB, git-ignored).
 - DONE host installed and running on this laptop. NOT DONE ADB install on tablet, first physical stream.
+
+### Firewall (found while testing remote access)
+- ROOT CAUSE: Windows had created two explicit **Block** inbound rules for Sunshine (Private profile) after its first-run prompt was dismissed. Tailscale's network is Private, so remote connections were dropped. Block rules override allows.
+- FIX BUILT: `KodosConnectHost.exe --fix-firewall` (also tray menu and offered at install) deletes those blocks and adds program-scoped allow rules limited to LocalSubnet + Tailscale (100.64.0.0/10); web admin port stays closed. Requires one UAC approval (policy = prompt on secure desktop; not bypassed).
