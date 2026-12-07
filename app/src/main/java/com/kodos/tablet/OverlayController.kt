@@ -9,9 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import java.io.File
 import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.Gravity
@@ -48,8 +48,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     private var panelOpen = false
     private var confirmation: CompletableDeferred<Boolean>? = null
     private var tts: TextToSpeech? = null
-    private var recognizer: SpeechRecognizer? = null
-
+    
     val core = CoreClient(svc)
     val agent = Agent(svc, scope, ::appendLog, ::speak, ::askConfirm, ::onRunning, core)
 
@@ -164,12 +163,12 @@ class OverlayController(private val svc: KodosAccessibilityService) {
             addView(run, LinearLayout.LayoutParams(dp(88), dp(K.TOUCH + 8)))
         }
 
-        val mic = svc.button("🎤  Hold to talk") {}.apply {
+        val mic = svc.button("🎤  Hold to talk (AI)") {}.apply {
             contentDescription = "Hold to talk"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> startListening()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { recognizer?.stopListening(); v.performClick() }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { stopListening(); v.performClick() }
                 }
                 true
             }
@@ -196,7 +195,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     fun hide() {
-        pulse?.cancel(); scope.cancel(); tts?.shutdown(); recognizer?.destroy()
+        pulse?.cancel(); scope.cancel(); tts?.shutdown(); player?.release(); runCatching { recorder?.release() }
         runCatching { wm.removeView(orb) }; runCatching { wm.removeView(panel) }
     }
 
@@ -253,7 +252,23 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         if (log.text.length > 6000) log.text = log.text.takeLast(4000)
     }
 
-    private fun speak(s: String) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos") }
+    /** AI voice from KODOS Core; Android's built-in voice only if not signed in or Core is unreachable. */
+    private fun speak(s: String) {
+        player?.release(); player = null
+        if (!core.signedIn) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); return }
+        scope.launch {
+            val f = core.speak(s, svc.cacheDir)
+            if (f == null) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); return@launch }
+            player = MediaPlayer().apply {
+                setDataSource(f.absolutePath); setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null }
+                setOnErrorListener { mp, _, _ -> mp.release(); f.delete(); true }; prepareAsync(); setOnPreparedListener { it.start() }
+            }
+        }
+    }
+    private var player: MediaPlayer? = null
+    private var recorder: MediaRecorder? = null
+    private var recFile: File? = null
+    private var recStart = 0L
 
     private suspend fun askConfirm(msg: String): Boolean {
         val d = CompletableDeferred<Boolean>(); confirmation = d
@@ -265,29 +280,35 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private fun resolveConfirm(v: Boolean) { confirmation?.complete(v) }
 
+    /** Push-to-talk: record AAC audio, send to KODOS Core AI transcription, run the text as a command. */
     private fun startListening() {
         if (svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             appendLog("Microphone permission missing — open the KODOS app and tap Grant."); return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(svc)) { appendLog("No speech recognizer available on this device."); return }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(svc).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onResults(r: Bundle?) {
-                    val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (t.isNullOrBlank()) appendLog("🎤 (nothing heard)") else { appendLog("🎤 \"$t\""); agent.run(t) }
-                }
-                override fun onError(error: Int) { appendLog("🎤 error $error") }
-                override fun onReadyForSpeech(p: Bundle?) { appendLog("🎤 listening…") }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(v: Float) {}
-                override fun onBufferReceived(b: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onPartialResults(p: Bundle?) {}
-                override fun onEvent(t: Int, p: Bundle?) {}
-            })
-            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+        if (!core.signedIn) { appendLog("Sign in to KODOS Core in the app to use AI voice."); return }
+        player?.release(); player = null
+        val f = File.createTempFile("rec", ".m4a", svc.cacheDir)
+        try {
+            recorder = MediaRecorder(svc).apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC); setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC); setAudioSamplingRate(16000); setAudioEncodingBitRate(48000)
+                setMaxDuration(60000); setOutputFile(f.absolutePath); prepare(); start()
+            }
+            recFile = f; recStart = System.currentTimeMillis(); appendLog("🎤 listening…")
+        } catch (e: Exception) { appendLog("🎤 cannot record: ${e.message}"); recorder = null; f.delete() }
+    }
+
+    private fun stopListening() {
+        val r = recorder ?: return; val f = recFile ?: return; recorder = null
+        val ms = System.currentTimeMillis() - recStart
+        runCatching { r.stop() }; r.release()
+        if (ms < 500) { appendLog("🎤 (too short — hold the button while speaking)"); f.delete(); return }
+        appendLog("🎤 transcribing with KODOS AI…")
+        scope.launch {
+            try {
+                val t = core.transcribe(f)
+                if (t.isBlank()) appendLog("🎤 (nothing heard)") else { appendLog("🎤 \"$t\""); agent.run(t) }
+            } catch (e: Exception) { appendLog("🎤 transcription failed: ${e.message}") } finally { f.delete() }
         }
     }
 

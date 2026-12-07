@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -69,6 +70,51 @@ class CoreClient(ctx: Context) {
         if (c.responseCode != 200) throw IllegalStateException("conversation HTTP ${c.responseCode}")
         val id = JSONObject(c.inputStream.bufferedReader().readText()).getString("id")
         prefs.edit().putString("conversation", id).apply(); return id
+    }
+
+    private fun <T> authed(path: String, method: String, body: String?, timeoutMs: Int, read: (HttpURLConnection) -> T): T {
+        var c = open(path, method, body, timeoutMs)
+        if (c.responseCode == 401 && refresh()) c = open(path, method, body, timeoutMs)
+        if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
+        return read(c)
+    }
+
+    /** AI speech (Core /api/voice/speak, the user's KODOS voice). Returns an mp3 file, or null on failure. */
+    suspend fun speak(text: String, dir: File): File? = withContext(Dispatchers.IO) {
+        try {
+            authed("/api/voice/speak", "POST", JSONObject().put("text", text.take(780)).toString(), 30000) { c ->
+                File.createTempFile("kodos", ".mp3", dir).also { f -> c.inputStream.use { i -> f.outputStream().use { o -> i.copyTo(o) } } }
+            }
+        } catch (_: Exception) { null }
+    }
+
+    /** AI speech-to-text (Core /api/voice/transcribe). Audio must be audio/mp4 and under 1.5 MB. */
+    suspend fun transcribe(audio: File): String = withContext(Dispatchers.IO) {
+        fun call(): HttpURLConnection = (URL(BASE + "/api/voice/transcribe").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 40000; doOutput = true
+            setRequestProperty("Content-Type", "audio/mp4"); setRequestProperty("Cookie", cookieHeader()); setRequestProperty("X-Kodos-Request", "1")
+            outputStream.use { it.write(audio.readBytes()) }
+        }
+        var c = call()
+        if (c.responseCode == 401 && refresh()) c = call()
+        if (c.responseCode != 200) throw IllegalStateException("transcribe HTTP ${c.responseCode}")
+        JSONObject(c.inputStream.bufferedReader().readText()).optString("text").trim()
+    }
+
+    /** Which model answers: reads Core's assistant settings. */
+    suspend fun brain(): String = withContext(Dispatchers.IO) {
+        try {
+            authed("/api/assistant/settings", "GET", null, 15000) { c ->
+                val o = JSONObject(c.inputStream.bufferedReader().readText()); val r = o.getJSONObject("resolved")
+                val fb = r.optString("fallback", "").takeIf { it.isNotEmpty() && it != "null" }
+                "Active: ${r.optString("used")} (${o.optJSONObject("providers")?.optJSONObject(r.optString("used"))?.optString("model") ?: "?"})" + (fb?.let { " — $it" } ?: "")
+            }
+        } catch (e: Exception) { "Unavailable (${e.message})" }
+    }
+
+    suspend fun setBrain(provider: String): String = withContext(Dispatchers.IO) {
+        try { authed("/api/assistant/settings", "PUT", JSONObject().put("provider", provider).toString(), 15000) { } ; brain() }
+        catch (e: Exception) { "Could not switch (${e.message})" }
     }
 
     /** Sends one message to KODOS Core chat and returns the concatenated streamed answer text. */

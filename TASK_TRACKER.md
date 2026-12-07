@@ -36,3 +36,9 @@ Legend: DONE = observed working · BUILT = compiled, not yet run on device · BL
 - FIXED KODOS Core sign-in 403: server middleware requires header `X-Kodos-Request: 1` on non-GET /api calls (kodosspace backend/main.py). Verified with curl: without header 403, with header the request reaches auth (401 for a fake login). Not yet verified with the owner's real login on the tablet.
 - UI redesigned with kodosspace tokens (colours, glass cards, cyan gradient button, eyebrow labels, welcome copy, animated cognitive core), 8dp grid, 48dp touch targets, edge-to-edge insets, centered max-width column, snap-to-edge orb. Not visually verified on device (no ADB device available to me); built and unit-tested only.
 - Artifact: artifacts/KodosTablet-v0.1.1.apk
+
+## v0.1.2 — AI voice and Claude brain
+- Voice in: hold-to-talk records AAC and sends it to KODOS Core `/api/voice/transcribe` (AI transcription), replacing Android SpeechRecognizer.
+- Voice out: replies play from Core `/api/voice/speak` (KODOS voice). Android TTS is only a fallback when signed out / Core unreachable.
+- Brain: "Use Claude" button sets `provider=claude` via Core `PUT /api/assistant/settings`; status read back from the server. Claude only answers if ANTHROPIC_API_KEY is configured on the server (Core reports a visible fallback otherwise).
+- Built and unit-tested only; not run on a device. Voice round-trip, Claude switch and TTS playback unverified.

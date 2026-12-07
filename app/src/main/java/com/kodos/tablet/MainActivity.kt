@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var mic: StatusRow
     private lateinit var coreRow: StatusRow
     private lateinit var coreMsg: TextView
+    private lateinit var brainMsg: TextView
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -41,7 +42,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("Your personal intelligence  ·  Tablet v0.1.1", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("Your personal intelligence  ·  Tablet v0.1.2", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- System status card ----
@@ -81,6 +82,20 @@ class MainActivity : Activity() {
             addView(caption("Secure sign-in  ·  Your private KODOS account").apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER }, lp().margins(this@MainActivity, t = 16))
         }
 
+        // ---- AI brain: choose which model KODOS Core uses (existing /api/assistant/settings) ----
+        brainMsg = label("Sign in to choose the AI model.", 13f, K.MUTED)
+        fun brain(p: String?) { if (!core.signedIn) { brainMsg.text = "Sign in first."; return }
+            brainMsg.text = "Working…"; scope.launch { brainMsg.text = if (p == null) core.brain() else core.setBrain(p) } }
+        val brainCard = card().apply {
+            addView(caption("AI brain"))
+            addView(label("Claude plans each step and answers; voice uses KODOS AI speech (not Android's voice).", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
+            addView(row(context).apply {
+                addView(button("Use Claude", "primary") { brain("claude") }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
+                addView(button("Use OpenAI") { brain("openai") }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
+            }, lp().margins(this@MainActivity, t = 12))
+            addView(brainMsg, lp().margins(this@MainActivity, t = 12))
+        }
+
         // ---- Guide / privacy ----
         val guide = card().apply {
             addView(caption("How it works"))
@@ -93,7 +108,7 @@ class MainActivity : Activity() {
         // ---- Centered, max-width column; scrolls; respects system bars ----
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf<View>(header, signCard, statusCard, guide).forEachIndexed { i, v ->
+            listOf<View>(header, signCard, brainCard, statusCard, guide).forEachIndexed { i, v ->
                 addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16))
             }
         }
