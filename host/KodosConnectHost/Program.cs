@@ -159,7 +159,11 @@ class TrayContext : ApplicationContext
         if (f.ShowDialog() != DialogResult.OK) return;
         if (!Regex.IsMatch(pin.Text, @"^\d{4}$")) { MessageBox.Show("The PIN is 4 digits."); return; }
         using var api = Api();
-        var res = api.PostAsync("/api/pin", new StringContent(JsonSerializer.Serialize(new { pin = pin.Text, name = name.Text }), Encoding.UTF8, "application/json")).Result;
+        // Newer Sunshine requires the id of the pending pairing request (created when the tablet shows its PIN screen).
+        string pairingId = "";
+        try { var pend = JsonDocument.Parse(api.GetStringAsync("/api/pin").Result).RootElement.GetProperty("pairings"); if (pend.GetArrayLength() > 0) pairingId = pend[0].GetProperty("id").GetString(); } catch { }
+        if (pairingId == "") { MessageBox.Show("No device is asking to pair. On the tablet, open KODOS Connect and tap this PC so it shows a PIN, then try again.", "KODOS Connect"); return; }
+        var res = api.PostAsync("/api/pin", new StringContent(JsonSerializer.Serialize(new { pairing_id = pairingId, pin = pin.Text, name = name.Text }), Encoding.UTF8, "application/json")).Result;
         var body = res.Content.ReadAsStringAsync().Result;
         MessageBox.Show(res.IsSuccessStatusCode && body.Contains("true") ? "Paired. You can now connect from the tablet." : $"Pairing failed (HTTP {(int)res.StatusCode}). Make sure the tablet is showing the PIN screen.", "KODOS Connect");
     }
