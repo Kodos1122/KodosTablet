@@ -108,3 +108,12 @@ Tablet was NOT connected via ADB during this work; nothing below was run on the 
 - Claude Code 2.1.337: native install impossible on Termux — "Native binaries for linux-arm64-android are not available on this release channel." Trying proot-distro Ubuntu (glibc linux-arm64); result pending.
 - RAM: device total 7836 MB, ~170 MB free before any CLI ran (OS caches); no per-CLI RAM measured yet.
 - Claude Code 2.1.337 RUNS inside `proot-distro` Ubuntu (aarch64, Node 22.22.1): `claude --version` ≈ 228 ms. Not yet signed in; no prompt run; not yet connected to MCP (Termux loopback is shared with proot, so http://127.0.0.1:8765 should be reachable — untested).
+
+### Claude + MCP physical results (2026-12-07)
+- DONE Claude Code signed in with the user's claude.ai subscription (official OAuth login) inside proot Ubuntu; `claude mcp list` shows kodos-tablet connected over http://127.0.0.1:8765.
+- DONE **Claude → MCP → Android**: `claude -p` ran go_home, open_app Gmail, observe_screen and correctly reported Gmail Primary inbox; 3 tool calls, 12.6 s wall (Claude-reported 9.5 s). An earlier first attempt ended in Chrome instead of Gmail — not reproduced, cause not diagnosed (single-run variance; do not claim 100% reliability).
+- DONE **Learning**: Claude explored YouTube (6 MCP calls, 22.6 s) and emitted structure-only skill `cli/skills/learned/com.google.android.youtube.json` (4 screens, 4 workflows; no video titles/accounts in it — device screens did contain them, the prompt forbade recording them).
+- Replay of the skill WITHOUT any LLM (orchestrate.mjs on the PC through adb forward, ~4.7–5.4 s/workflow incl. 1.2 s settle polling): open_home, open_subscriptions, open_you passed in repeated runs; open_shorts passed 1 of 3 (marker "Remix" content-dependent) → marked verified:false for that workflow. Fixed along the way: markers that depended on user content (e.g. "Downloads") were replaced with stable UI labels; added settle/retry to the runner.
+- **NOT DONE: independent Codex verification and Codex navigating YouTube** — Codex quota exhausted until Dec 10 20:13. The "verified" flag is set by LLM-free replay only.
+- NOT DONE: engine selector / live activity UI / Learn button in the app; cancel & service-recovery tests; regression pass of voice/Claude/Connect features; CPU and per-CLI RAM numbers. Snapshot only: KODOS app PSS 75 MB; device Used RAM 3.6 GB / 7.8 GB with Termux idle.
+- Codex command used through MCP: `codex mcp list` shows kodos-tablet enabled (bearer). Tool calls by Codex unverified.

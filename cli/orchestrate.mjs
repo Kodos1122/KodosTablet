@@ -15,9 +15,9 @@ else if (cmd === 'pick') { // choose engine: Codex for short mechanical goals, C
   const engine = /verify|check|replay|run skill/i.test(a) || a.length < 40 ? 'codex' : 'claude'; console.log(engine);
 } else if (cmd === 'run') {
   const sk = JSON.parse(fs.readFileSync(skillPath(a), 'utf8')); const wf = sk.workflows.find(w => w.name === b);
-  if (!wf) { console.error('no such workflow'); process.exit(1); } if (!sk.verified) { console.error('skill not verified; refusing LLM-free run'); process.exit(1); }
+  if (!wf) { console.error('no such workflow'); process.exit(1); } if (!sk.verified || wf.verified === false) { console.error('skill/workflow not verified; refusing LLM-free run'); process.exit(1); }
   for (const s of wf.steps) { const o = s.do === 'open_app' ? ['open_app', { name: s.arg }] : s.do === 'tap' ? ['tap', { label: s.arg }] : s.do === 'type' ? ['type_text', { text: s.arg }] : s.do === 'scroll' ? ['scroll', { direction: s.arg }] : ['go_back', {}]; console.log(o[0], await tool(...o).then(t => t.split('\n')[0])); }
-  const screen = await tool('observe_screen'); console.log(screen.includes(wf.expect) ? 'OK: expected marker present' : 'FAIL: marker "' + wf.expect + '" not found'); process.exit(screen.includes(wf.expect) ? 0 : 1);
+  let screen = ''; for (let i = 0; i < 4 && !screen.includes(wf.expect); i++) { await new Promise(r => setTimeout(r, 1200)); screen = await tool('observe_screen'); } console.log(screen.includes(wf.expect) ? 'OK: expected marker present' : 'FAIL: marker "' + wf.expect + '" not found'); process.exit(screen.includes(wf.expect) ? 0 : 1);
 } else if (cmd === 'learn') { // Claude Code explores via MCP and writes the skill
   const r = spawnSync('claude', ['-p', `Follow agents/learner.md. Learn the app "${a}" with the kodos-tablet MCP tools and write skills/learned/<package>.json.`, '--allowedTools', 'mcp__kodos-tablet'], { stdio: 'inherit' }); process.exit(r.status ?? 1);
 } else if (cmd === 'verify') { // Codex independently replays every workflow
