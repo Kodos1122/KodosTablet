@@ -117,3 +117,10 @@ Tablet was NOT connected via ADB during this work; nothing below was run on the 
 - **NOT DONE: independent Codex verification and Codex navigating YouTube** — Codex quota exhausted until Dec 10 20:13. The "verified" flag is set by LLM-free replay only.
 - NOT DONE: engine selector / live activity UI / Learn button in the app; cancel & service-recovery tests; regression pass of voice/Claude/Connect features; CPU and per-CLI RAM numbers. Snapshot only: KODOS app PSS 75 MB; device Used RAM 3.6 GB / 7.8 GB with Termux idle.
 - Codex command used through MCP: `codex mcp list` shows kodos-tablet enabled (bearer). Tool calls by Codex unverified.
+
+### Codex physical results (second ChatGPT account, 2026-12-07)
+- DONE Codex signed in with a different ChatGPT account (device-code login). `codex exec` "Reply PONG" worked, ~1.4 s wall incl. proot start.
+- DONE **Codex → MCP → Android**: opened YouTube, tapped Subscriptions, observe_screen, correctly reported "Subscriptions tab". Required per-server `default_tools_approval_mode="approve"` (exec mode cannot prompt; without it every MCP call was refused as "interactive approval unavailable"). Scoped to kodos-tablet only; the app's own on-screen confirmation for sensitive taps still applies.
+- DONE **Independent verification**: Codex replayed Claude's skill (~60 s, ~10 tool calls per run incl. waits): open_home PASS, open_subscriptions PASS, open_you PASS, open_shorts FAIL (Remix marker absent) — matches the LLM-free replay exactly. Skill's verified_by updated.
+- Limitation: Codex `-s read-only` sandbox fails inside proot (file reads blocked), so skill content was passed inline in the prompt.
+- Still NOT DONE: in-app engine selector / activity view / Learn button, cancel & recovery tests, regression check, CPU/RAM per CLI.

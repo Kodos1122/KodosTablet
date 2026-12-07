@@ -2,7 +2,7 @@
  "app": "YouTube",
  "package": "com.google.android.youtube",
  "verified": true,
- "verified_by": "LLM-free replay via orchestrate.mjs on TB351FU (not an independent Codex check: Codex quota exhausted)",
+ "verified_by": "LLM-free replay (orchestrate.mjs) + independent Codex 0.174.0 replay via MCP on TB351FU; both agree: home/subscriptions/you PASS, shorts FAIL",
  "learned_by": "claude-code 2.1.337 via kodos-tablet MCP",
  "screens": [
   {
