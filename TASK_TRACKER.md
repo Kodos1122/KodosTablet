@@ -1,0 +1,33 @@
+# KODOS Tablet — Task Tracker (v0.1.0)
+
+Legend: DONE = observed working · BUILT = compiled, not yet run on device · BLOCKED · TODO
+
+## Phase 1 — Setup
+- DONE JDK 19, Android SDK (platforms 28–35, build-tools to 35), ADB present; Gradle 8.10.2 wrapper generated. No installs needed.
+- DONE Native Kotlin project (AGP 8.7.3, Kotlin 2.0.21, minSdk 30, targetSdk 35).
+- BLOCKED Tablet detection: `adb devices -l` lists **no device**. Needs USB cable + Developer options > USB debugging, then accept the RSA prompt (or wireless debugging pair).
+- NOTE: repo `KodosTablet` did not exist; project lives in `c:\Users\laith\KODOSTab`.
+
+## Phase 2 — Interface
+- BUILT Black/neon-blue UI, floating orb (accessibility overlay, no extra permission), drag to move, panel, text commands, push-to-talk (hold), TTS replies, live progress log, STOP button (also orb long-press / tap while running).
+
+## Phase 3 — Screen understanding
+- BUILT AccessibilityService: foreground app, visible text/buttons, password fields redacted, protected-app blocklist, screenshot command (Android refuses FLAG_SECURE screens), `● OBSERVING` status + Pause observing toggle.
+
+## Phase 4 — Control
+- BUILT Launch apps, tap by label, scroll/swipe, type, back, home, verify after each action (foreground package check), cancel via coroutine job.
+
+## Phase 5 — Intelligence
+- DONE (verified) KODOS Core is deployed: `https://kodos.tail9825a3.ts.net/api/health` -> HTTP 200 from this PC (Hostinger VPS, Tailscale Serve; per kodosspace/codex/memory/2026-11-21-hostinger-production.md). Tablet `lenovo-tab-plus` is on the tailnet but showed *offline, last seen 6d ago*.
+- Real endpoints used (read from kodosspace/backend/main.py): POST /api/auth/signin, /api/auth/refresh, /api/conversations, /api/chat (NDJSON stream; `delta` events). No Android-action endpoint exists; none invented.
+- BUILT `CoreClient` + `CloudPlan`: unknown commands -> chat with goal + screen summary -> ONE strictly validated JSON step per round (max 8), execute, re-observe, repeat. Unknown/unsafe actions and non-https URLs rejected (6 unit tests). Password never stored; session cookies in app-private prefs.
+- NOT TESTED live: sign-in and chat from the tablet (needs Tailscale on tablet + owner credentials entered in the app). Core chat may not reliably return bare JSON; unverified.
+- DONE Local parser fallback (10 unit tests). Confirmation before send/submit/pay/delete taps. Email = draft only.
+
+## Phase 6 — Build & install
+- DONE `gradlew :app:testDebugUnitTest :app:assembleDebug` — BUILD SUCCESSFUL, 16/16 tests.
+- DONE `artifacts/KodosTablet-v0.1.0.apk` (debug-signed).
+- BLOCKED adb install / launch / permissions walkthrough — no device.
+
+## Phase 7 — Physical testing
+- NOT RUN (no device). No results claimed.

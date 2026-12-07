@@ -1,0 +1,3 @@
+<resources>
+    <string name="a11y_description">KODOS reads visible, non-password screen content and performs taps, typing and navigation only when you give a command. A visible status bar always shows when KODOS is observing. Use the red STOP button or long-press the orb to halt.</string>
+</resources>
