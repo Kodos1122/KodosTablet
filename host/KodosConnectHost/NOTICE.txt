@@ -1,0 +1,17 @@
+KODOS Connect Host 0.3.0
+
+This package redistributes unmodified third-party software:
+
+* Sunshine v2026.914.233613  (c) LizardByte contributors, GNU GPL-3.0
+  Source: https://github.com/SunshineStream/Sunshine/tree/v2026.914.233613
+  Unmodified Windows "lite" build from the project's GitHub release.
+  SHA-256 of Sunshine-Windows-AMD64-lite.zip:
+  233008e46f4c0e501a586cbfd6c4fd4a4c0d414a0b5fc7f13c070eb92ec3824b
+
+The KODOS Connect Host tray application and installer are part of
+https://github.com/Kodos1122/KodosTablet (host/). The Android client "KODOS Connect" is a patched
+build of Moonlight Android v12.2 (GPL-3.0, https://github.com/moonlight-stream/moonlight-android);
+its patch and build script are in that repository (connect-client/).
+
+You may obtain, modify and redistribute the GPL components under the terms of the GNU GPL v3:
+https://www.gnu.org/licenses/gpl-3.0.html

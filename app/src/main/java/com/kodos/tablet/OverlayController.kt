@@ -80,6 +80,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     fun show() {
         buildOrb(); buildPanel()
+        setOrbHidden(svc.getSharedPreferences("kodos_ui", Context.MODE_PRIVATE).getBoolean("orb_hidden", false))
         ListenService.tools = tools; ListenService.log = { s -> appendLog(s) }; ListenService.onState = { updateStatus() }
         updateStatus()
         appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
@@ -123,9 +124,11 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     /** Idle: slow breathing glow. Running: faster red pulse. */
+    private var streaming = false
     private fun breathe(idle: Boolean) {
         pulse?.cancel()
-        pulse = ObjectAnimator.ofFloat(orb, View.ALPHA, 1f, if (idle) 0.72f else 0.45f).apply {
+        val hi = if (streaming) 0.4f else 1f
+        pulse = ObjectAnimator.ofFloat(orb, View.ALPHA, hi, if (idle) hi * 0.6f else hi * 0.45f).apply {
             duration = if (idle) 1800 else 520; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE; start()
         }
     }
@@ -196,6 +199,25 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         }
         panelLp = params(panelW, -2, false).apply { x = dp(16); y = dp(120); softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN }
         wm.addView(panel, panelLp)
+    }
+
+    /** While the Windows desktop (KODOS Connect) is in front the orb shrinks and dims so it never covers work. */
+    fun onForeground(pkg: String) {
+        val now = pkg == "com.kodos.connect"
+        if (now == streaming) return
+        streaming = now
+        val size = if (now) dp(44) else dp(64)
+        orbLp.width = size; orbLp.height = size
+        if (orb.isAttachedToWindow) wm.updateViewLayout(orb, orbLp)
+        if (now && panelOpen) togglePanel()
+        breathe(!agent.running)
+    }
+
+    /** Completely hide (or restore) the orb; the voice call keeps working while hidden. */
+    fun setOrbHidden(hidden: Boolean) {
+        orb.visibility = if (hidden) View.GONE else View.VISIBLE
+        if (hidden && panelOpen) togglePanel()
+        svc.getSharedPreferences("kodos_ui", Context.MODE_PRIVATE).edit().putBoolean("orb_hidden", hidden).apply()
     }
 
     fun hide() {

@@ -28,6 +28,8 @@ class MainActivity : Activity() {
     private lateinit var claude: StatusRow
     private lateinit var callBtn: Button
     private lateinit var note: TextView
+    private lateinit var connectNote: TextView
+    private lateinit var orbBtn: Button
     private lateinit var openaiField: EditText
     private lateinit var claudeField: EditText
 
@@ -39,7 +41,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("AI that sees and controls your screen  ·  v0.2.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("AI that sees and controls your screen  ·  v0.3.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- Voice call ----
@@ -52,6 +54,28 @@ class MainActivity : Activity() {
             addView(label("Talk to ChatGPT's realtime voice. It sees your screen and operates apps while you speak; interrupt it any time.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
             addView(callBtn, lp().margins(this@MainActivity, t = 16))
             addView(note, lp().margins(this@MainActivity, t = 12))
+        }
+
+        // ---- KODOS Connect: Windows desktop ----
+        val bounds = windowManager.maximumWindowMetrics.bounds
+        val (pw, ph) = DisplayPlan.landscape(bounds.width(), bounds.height())
+        val maxHz = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
+        val neg = DisplayPlan.negotiate(pw, ph, null)
+        val prof = DisplayPlan.chooseProfile(maxHz, hwDecoderAvailable(), 0)
+        val connectCard = card().apply {
+            addView(caption("KODOS Connect  ·  Windows desktop"))
+            addView(label("Your laptop's real desktop, fullscreen on this tablet, streamed over your local network with hardware video. No internet or AI needed.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
+            val info = listOf("Panel ${pw}×${ph} · up to ${maxHz.toInt()} Hz", "Request ${neg.width}×${neg.height} · profile ${prof.label} (${prof.fps} fps, ${prof.bitrateMbps} Mbps)", neg.note)
+            addView(label(info.joinToString(System.lineSeparator()), 12f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 12))
+            connectNote = label("", 13f, K.MUTED)
+            addView(button("🖥  Open KODOS Connect", "primary") { openConnect() }, lp().margins(this@MainActivity, t = 16))
+            addView(connectNote, lp().margins(this@MainActivity, t = 8))
+            orbBtn = button("Hide KODOS orb") {
+                val hide = getSharedPreferences("kodos_ui", MODE_PRIVATE).getBoolean("orb_hidden", false).not()
+                getSharedPreferences("kodos_ui", MODE_PRIVATE).edit().putBoolean("orb_hidden", hide).apply()
+                KodosAccessibilityService.instance?.overlayController()?.setOrbHidden(hide); render()
+            }
+            addView(orbBtn, lp().margins(this@MainActivity, t = 8))
         }
 
         // ---- AI accounts (API keys) ----
@@ -97,7 +121,7 @@ class MainActivity : Activity() {
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf<View>(header, callCard, keysCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
+            listOf<View>(header, connectCard, callCard, keysCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
         }
         val frame = FrameLayout(this).apply { addView(column, FrameLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) }
         val scroll = ScrollView(this).apply {
@@ -116,6 +140,16 @@ class MainActivity : Activity() {
         setContentView(scroll)
         window.setDecorFitsSystemWindows(false)
         render()
+    }
+
+    private fun hwDecoderAvailable(): Boolean = try {
+        android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { !it.isEncoder && it.isHardwareAccelerated && it.supportedTypes.any { t -> t.equals("video/hevc", true) || t.equals("video/avc", true) } }
+    } catch (_: Exception) { false }
+
+    private fun openConnect() {
+        val i = packageManager.getLaunchIntentForPackage("com.kodos.connect")
+        if (i == null) connectNote.text = "KODOS Connect isn't installed yet. Install KodosConnect-v0.3.0.apk from the repo's artifacts folder, then try again."
+        else { connectNote.text = "Opening… (add your laptop by name or IP, then enter the PIN in the KODOS Connect Host tray icon)"; startActivity(i) }
     }
 
     private fun statusRow(name: String, actionText: String, onAction: () -> Unit) =
@@ -146,6 +180,7 @@ class MainActivity : Activity() {
         val oa = Secrets.has(this, Secrets.OPENAI); val cl = Secrets.has(this, Secrets.ANTHROPIC)
         set(openai, oa, if (oa) "Key saved" else "No key — voice call unavailable", false)
         set(claude, cl, if (cl) "Key saved" else "No key — optional", false)
+        orbBtn.text = if (getSharedPreferences("kodos_ui", MODE_PRIVATE).getBoolean("orb_hidden", false)) "Show KODOS orb" else "Hide KODOS orb"
         val live = ListenService.running
         callBtn.text = if (live) "📞  End call" else "📞  Start voice call"
         callBtn.applyKind(if (live) "danger" else "primary")

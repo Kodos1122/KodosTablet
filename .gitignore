@@ -8,3 +8,7 @@ app/build/
 *.jks
 *.keystore
 .kotlin/
+artifacts/*.exe
+host/out/
+host/KodosConnectHost/bin/
+host/KodosConnectHost/obj/

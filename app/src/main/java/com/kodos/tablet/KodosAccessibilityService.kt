@@ -42,9 +42,12 @@ class KodosAccessibilityService : AccessibilityService() {
             if (p != packageName && !p.startsWith("com.android.systemui")) {
                 lastPackage = p
                 overlay?.updateStatus()
+                overlay?.onForeground(p)
             }
         }
     }
+
+    fun overlayController() = overlay
 
     override fun onInterrupt() { overlay?.agent?.stop() }
 

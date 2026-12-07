@@ -52,3 +52,36 @@ Legend: DONE = observed working · BUILT = compiled, not yet run on device · BL
 - Removed the KODOS Core client. Added: encrypted API-key storage (Keystore AES-GCM), OpenAI Realtime voice call (WebSocket, 24 kHz PCM, semantic VAD, interruption, echo cancel), shared ScreenTools (observe/tap/tap_at/type/scroll/back/home/open_app/open_url/email draft/wait; results include fresh screen state), Claude tool-use loop (claude-sonnet-5-5), emergency stop covering call tool work.
 - Realtime event shapes taken from kodosspace's working voice client (session.update, response.done function_call items). Built and unit-tested only. UNVERIFIED on device: call connection, audio quality/echo, tool round-trips, Claude model id acceptance, background mic start.
 - Limitation: ChatGPT/Claude consumer subscriptions have no third-party login; API keys are required.
+
+## v0.3.0 — KODOS Connect (streaming)
+Legend: DONE = observed here · BUILT = compiled/tested but not run against a tablet · NOT DONE
+
+### 01 Preserve v0.2.0
+- DONE existing 10 unit tests pass (19 total with 9 new); OpenAI Realtime/Claude/orb/safety code untouched; no KODOS Core. Baseline git tag `v0.2.0-checkpoint`. (Live API regression tests need your keys: NOT RUN.)
+### 02 Engine
+- DONE Sunshine v2026.914.233613 + Moonlight Android v12.2 selected, both GPL-3.0, versions pinned, SHA-256 of Sunshine zip pinned in the build script and verified, NOTICE + patch published.
+- DONE streaming independent from AI; works offline on LAN.
+### 03 Windows host
+- DONE tray app, mDNS discovery (Sunshine registered its mDNS service), PIN pairing (tray dialog -> Sunshine API), hardware encoder detection (observed: NVENC unavailable on the display GPU of this hybrid laptop; AMD AMF H.264 + HEVC hardware encoders found and selected automatically), startup toggle, diagnostics, per-user installer + uninstaller (install → uninstall → reinstall cycle verified), emergency disconnect (menu), unpair all.
+- BUILT capture (DXGI/WGC) and audio capture/input injection are Sunshine's; not exercised without a client.
+- NOT DONE monitor selection UI (Sunshine web UI `output_name` only).
+### 04 Android client
+- DONE KODOS Connect APK built (com.kodos.connect, hardware MediaCodec decode, Native resolution default, manual IP, trusted device pairing, audio, reconnect: all Moonlight features). BUILT not run on the tablet.
+- NOT DONE: inside the same APK as KodosTablet (it is a sibling app launched from the Connect card; GPL separation and build risk).
+### 05 Display
+- BUILT Native request = actual panel size (DisplayPlan, 9 tests incl. same-aspect fallback and letterbox reporting); Sunshine matches host resolution and restores it after the stream. Never stretches.
+- NOT DONE virtual display driver, tablet-only/extended modes, DPI scaling helper (needs admin + signed driver; P2).
+### 07 Input / 08 Latency / 09 Connectivity
+- BUILT (Moonlight features): direct touch + trackpad, right/double click, drag, two-finger scroll, BT/USB keyboard+mouse, shortcuts, adaptive bitrate, frame pacing, packet-loss recovery, 90 FPS option. NOT TESTED on hardware.
+- Connectivity: LAN and Tailscale (tablet `lenovo-tab-plus` was online on the tailnet at 100.89.68.99). USB tethering: NOT TESTED.
+### 10 AI integration
+- DONE orb dims/shrinks while KODOS Connect is in front; can be hidden fully (app screen); voice call and STOP unchanged.
+- NOT DONE Windows control target, UI Automation, Windows app launch tools, desktop screenshot reasoning (P2).
+### 12 Security — DONE: pairing + revocation, mandatory encryption, DPAPI credential, localhost-only admin UI, no recording, no VPN-less exposure. NOT VERIFIED: independent security review.
+### 13 Measurements — **none taken**. No stream has been run; no latency/FPS figures are claimed.
+### 14 Tests
+- DONE 19 unit tests; `scripts/verify-host.ps1` 8/8 host checks (ports, encoder, auth 401/200, encryption).
+- NOT RUN: all physical tests (VS Code typing, Chrome, BT peripherals, native fullscreen, thermal, interruption recovery, concurrent voice+stream). No tablet connected via ADB.
+### 15 Delivery
+- DONE artifacts: KodosTablet-v0.3.0.apk, KodosConnect-v0.3.0.apk, KodosConnectHost-v0.3.0-Setup.exe (local only; 98 MB, git-ignored).
+- DONE host installed and running on this laptop. NOT DONE ADB install on tablet, first physical stream.

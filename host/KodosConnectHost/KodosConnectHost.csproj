@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <AssemblyName>KodosConnectHost</AssemblyName>
+    <Version>0.3.0</Version>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <!-- Pinned Sunshine payload embedded in the Setup build only: dotnet publish -p:SunshineZip=<path> -->
+    <SunshineZip Condition="'$(SunshineZip)' == ''"></SunshineZip>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="6.0.0" />
+    <EmbeddedResource Include="$(SunshineZip)" LogicalName="sunshine.zip" Condition="'$(SunshineZip)' != '' And Exists('$(SunshineZip)')" />
+    <EmbeddedResource Include="NOTICE.txt" LogicalName="NOTICE.txt" />
+  </ItemGroup>
+</Project>
