@@ -2,12 +2,12 @@
 
 Native Kotlin Android app (minSdk 30) that puts a floating KODOS orb over every app and lets you control the tablet by text or voice. It reads the screen through an AccessibilityService and acts on it (launch apps, tap, type, scroll, back/home), verifying after each step.
 
-Status: v0.1.0 MVP. Builds and passes unit tests; physical-device testing is tracked in [TASK_TRACKER.md](TASK_TRACKER.md).
+Status: v0.1.1 MVP. Builds and passes unit tests; physical-device testing is tracked in [TASK_TRACKER.md](TASK_TRACKER.md).
 
 ## Install (any Android 11+ device)
-Download `artifacts/KodosTablet-v0.1.0.apk` (debug-signed), or:
+Download `artifacts/KodosTablet-v0.1.1.apk` (debug-signed), or:
 ```
-adb install -r artifacts/KodosTablet-v0.1.0.apk
+adb install -r artifacts/KodosTablet-v0.1.1.apk
 ```
 Then open KODOS, enable its accessibility service, grant the microphone, and (optional) sign in to your own KODOS Core. Android 13+ may require App info > ⋮ > *Allow restricted settings* first.
 

@@ -1,22 +1,24 @@
 package com.kodos.tablet
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -25,25 +27,24 @@ import java.util.Locale
 
 /** Persistent movable orb + expandable panel, drawn as accessibility overlay windows (no extra permission). */
 class OverlayController(private val svc: KodosAccessibilityService) {
-    private val NEON = 0xFF00E5FF.toInt()
-    private val RED = 0xFFFF1744.toInt()
     private val wm = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val dp = svc.resources.displayMetrics.density
-    private fun px(v: Int) = (v * dp).toInt()
+    private fun dp(v: Int) = svc.dp(v)
 
     private lateinit var orb: TextView
     private lateinit var panel: LinearLayout
     private lateinit var log: TextView
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
+    private lateinit var statusDot: View
     private lateinit var status: TextView
-    private lateinit var confirmRow: LinearLayout
+    private lateinit var confirmBox: LinearLayout
     private lateinit var confirmText: TextView
     private lateinit var stopBtn: Button
     private lateinit var privacyBtn: Button
     private lateinit var orbLp: WindowManager.LayoutParams
     private lateinit var panelLp: WindowManager.LayoutParams
+    private var pulse: ObjectAnimator? = null
     private var panelOpen = false
     private var confirmation: CompletableDeferred<Boolean>? = null
     private var tts: TextToSpeech? = null
@@ -52,61 +53,119 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     val core = CoreClient(svc)
     val agent = Agent(svc, scope, ::appendLog, ::speak, ::askConfirm, ::onRunning, core)
 
-    private fun lp(w: Int, h: Int, focusable: Boolean) = WindowManager.LayoutParams(
+    private fun params(w: Int, h: Int, focusable: Boolean) = WindowManager.LayoutParams(
         w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE),
         PixelFormat.TRANSLUCENT
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
-    private fun box(fill: Int, stroke: Int, radius: Float = 0f, oval: Boolean = false) = GradientDrawable().apply {
-        setColor(fill); setStroke(px(2), stroke)
-        if (oval) shape = GradientDrawable.OVAL else cornerRadius = radius
-    }
-
-    private fun btn(text: String, color: Int = NEON) = Button(svc).apply {
-        this.text = text; setTextColor(color); isAllCaps = false; background = box(Color.BLACK, color, px(10).toFloat())
-        setPadding(px(10), 0, px(10), 0)
+    /** Glowing orb: radial core, accent ring. */
+    private fun orbDrawable(ring: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT
+        gradientRadius = dp(32).toFloat()
+        colors = intArrayOf((ring and 0x00FFFFFF) or 0x66000000, K.BG)
+        setStroke(dp(2), ring)
     }
 
     fun show() {
         tts = TextToSpeech(svc) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
+        buildOrb(); buildPanel(); updateStatus()
+        appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
+    }
 
+    private fun buildOrb() {
         orb = TextView(svc).apply {
-            text = "K"; setTextColor(NEON); textSize = 22f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            background = box(Color.BLACK, NEON, oval = true); elevation = px(8).toFloat()
+            text = "K"; setTextColor(K.ACCENT); setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 24f); typeface = K.MONO
+            gravity = Gravity.CENTER; background = orbDrawable(K.ACCENT); elevation = dp(8).toFloat()
+            contentDescription = "KODOS orb. Tap to open the command panel, long-press to stop."
+            outlineSpotShadowColor = K.ACCENT; outlineAmbientShadowColor = K.ACCENT
         }
-        orbLp = lp(px(64), px(64), false).apply { x = px(12); y = px(220) }
+        orbLp = params(dp(64), dp(64), false).apply { x = dp(16); y = dp(240) }
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false; var downAt = 0L
-        orb.setOnTouchListener { _, e ->
+        orb.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = orbLp.x; oy = orbLp.y; moved = false; downAt = System.currentTimeMillis() }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
-                    if (Math.abs(dx) > px(8) || Math.abs(dy) > px(8)) moved = true
+                    if (Math.abs(dx) > dp(8) || Math.abs(dy) > dp(8)) moved = true
                     if (moved) { orbLp.x = ox + dx.toInt(); orbLp.y = oy + dy.toInt(); wm.updateViewLayout(orb, orbLp) }
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
-                    if (System.currentTimeMillis() - downAt > 700 || agent.running) agent.stop() // long-press / tap while running = emergency stop
-                    else togglePanel()
-                }
+                    v.performClick()
+                    if (System.currentTimeMillis() - downAt > 700 || agent.running) agent.stop() else togglePanel()
+                } else snapToEdge()
             }
             true
         }
         wm.addView(orb, orbLp)
+        breathe(true)
+    }
 
-        status = TextView(svc).apply { setTextColor(NEON); textSize = 12f; typeface = Typeface.MONOSPACE }
-        log = TextView(svc).apply { setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.MONOSPACE; setPadding(px(4), px(4), px(4), px(4)) }
-        scroll = ScrollView(svc).apply { addView(log) }
-        input = EditText(svc).apply {
-            hint = "Tell KODOS what to do…"; setHintTextColor(0xFF557788.toInt()); setTextColor(Color.WHITE); textSize = 15f
-            setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEND; background = box(Color.BLACK, NEON, px(8).toFloat())
-            setPadding(px(10), px(8), px(10), px(8))
+    private fun snapToEdge() {
+        val w = svc.resources.displayMetrics.widthPixels
+        val target = if (orbLp.x + dp(32) < w / 2) dp(8) else w - dp(64) - dp(8)
+        ValueAnimator.ofInt(orbLp.x, target).apply {
+            duration = 180
+            addUpdateListener { orbLp.x = it.animatedValue as Int; if (orb.isAttachedToWindow) wm.updateViewLayout(orb, orbLp) }
+        }.start()
+    }
+
+    /** Idle: slow breathing glow. Running: faster red pulse. */
+    private fun breathe(idle: Boolean) {
+        pulse?.cancel()
+        pulse = ObjectAnimator.ofFloat(orb, View.ALPHA, 1f, if (idle) 0.72f else 0.45f).apply {
+            duration = if (idle) 1800 else 520; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE; start()
+        }
+    }
+
+    private fun buildPanel() {
+        val screenW = svc.resources.displayMetrics.widthPixels
+        val panelW = minOf(dp(420), screenW - dp(32))
+
+        statusDot = svc.dot(K.OK)
+        status = svc.label("", 12f, K.ACCENT, mono = true)
+        privacyBtn = svc.button("Pause") { KodosAccessibilityService.observing = !KodosAccessibilityService.observing; updateStatus() }
+            .apply { setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f); minWidth = 0; minimumWidth = 0; contentDescription = "Pause or resume screen observation" }
+        val minimize = svc.button("–") { togglePanel() }.apply { minWidth = 0; minimumWidth = 0; setPadding(0, 0, 0, 0); contentDescription = "Minimize panel" }
+
+        val header = row(svc).apply {
+            addView(svc.label("KODOS", 18f, K.ACCENT, mono = true).apply { letterSpacing = 0.18f }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(privacyBtn, LinearLayout.LayoutParams(-2, dp(K.TOUCH)).apply { rightMargin = dp(8) })
+            addView(minimize, LinearLayout.LayoutParams(dp(K.TOUCH), dp(K.TOUCH)))
+        }
+        val statusRow = row(svc).apply {
+            addView(statusDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) })
+            addView(status)
+        }
+
+        log = svc.label("", 13f, K.TEXT, mono = true).apply { setPadding(dp(12), dp(12), dp(12), dp(12)); setLineSpacing(0f, 1.15f); typeface = android.graphics.Typeface.MONOSPACE }
+        scroll = ScrollView(svc).apply { background = svc.shape(K.BG, K.LINE, 12); addView(log) }
+
+        confirmText = svc.label("", 14f, K.WARN, bold = true)
+        confirmBox = LinearLayout(svc).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            background = svc.shape(0x22FFB300, K.WARN, 12); setPadding(dp(12), dp(12), dp(12), dp(12))
+            addView(confirmText)
+            addView(row(svc).apply {
+                addView(svc.button("Yes, do it", "primary") { resolveConfirm(true) }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
+                addView(svc.button("No", "danger") { resolveConfirm(false) }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
+            }, lp().margins(svc, t = 8))
+        }
+
+        input = svc.field("Tell KODOS what to do…", InputType.TYPE_CLASS_TEXT).apply {
+            imeOptions = EditorInfo.IME_ACTION_SEND
             setOnTouchListener { v, e -> if (e.action == MotionEvent.ACTION_DOWN) setFocusableMode(true); v.performClick(); false }
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
-        val send = btn("Run").apply { setOnClickListener { submit() } }
-        val mic = btn("🎤 Hold").apply {
+        val run = svc.button("Run", "primary") { submit() }
+        val inputRow = row(svc).apply {
+            addView(input, LinearLayout.LayoutParams(0, ViewGroup_WRAP, 1f).apply { rightMargin = dp(8) })
+            addView(run, LinearLayout.LayoutParams(dp(88), dp(K.TOUCH + 8)))
+        }
+
+        val mic = svc.button("🎤  Hold to talk") {}.apply {
+            contentDescription = "Hold to talk"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> startListening()
@@ -115,49 +174,44 @@ class OverlayController(private val svc: KodosAccessibilityService) {
                 true
             }
         }
-        stopBtn = btn("■ STOP", RED).apply { setOnClickListener { agent.stop() } }
-        privacyBtn = btn("Pause observing").apply {
-            setOnClickListener { KodosAccessibilityService.observing = !KodosAccessibilityService.observing; updateStatus() }
+        stopBtn = svc.button("■  STOP", "danger") { agent.stop() }
+        val actions = row(svc).apply {
+            addView(mic, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
+            addView(stopBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
         }
-        val close = btn("–").apply { setOnClickListener { togglePanel() } }
-        confirmText = TextView(svc).apply { setTextColor(0xFFFFD600.toInt()); textSize = 14f }
-        confirmRow = LinearLayout(svc).apply {
-            orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            addView(confirmText)
-            addView(LinearLayout(svc).apply {
-                addView(btn("Yes, do it").apply { setOnClickListener { resolveConfirm(true) } })
-                addView(btn("No", RED).apply { setOnClickListener { resolveConfirm(false) } })
-            })
-        }
+
         panel = LinearLayout(svc).apply {
-            orientation = LinearLayout.VERTICAL; background = box(0xF2000000.toInt(), NEON, px(16).toFloat()); setPadding(px(12), px(10), px(12), px(12))
-            visibility = View.GONE
-            addView(LinearLayout(svc).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(svc).apply { text = "KODOS"; setTextColor(NEON); textSize = 18f; typeface = Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(privacyBtn); addView(close)
-            })
-            addView(status)
-            addView(scroll, LinearLayout.LayoutParams(-1, px(210)))
-            addView(confirmRow)
-            addView(input, LinearLayout.LayoutParams(-1, -2))
-            addView(LinearLayout(svc).apply { addView(send); addView(mic); addView(stopBtn) })
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            background = svc.shape(0xF2060C14.toInt(), K.ACCENT, 20, 1); elevation = dp(12).toFloat()
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            addView(header)
+            addView(statusRow, lp().margins(svc, t = 4))
+            addView(scroll, lp(h = dp(200)).margins(svc, t = 12))
+            addView(confirmBox, lp().margins(svc, t = 8))
+            addView(inputRow, lp().margins(svc, t = 12))
+            addView(actions, lp().margins(svc, t = 8))
         }
-        panelLp = lp(px(380), -2, false).apply { x = px(90); y = px(120); softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN }
+        panelLp = params(panelW, -2, false).apply { x = dp(16); y = dp(120); softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN }
         wm.addView(panel, panelLp)
-        updateStatus()
-        appendLog("KODOS ready. Try: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
     }
 
     fun hide() {
-        scope.cancel(); tts?.shutdown(); recognizer?.destroy()
+        pulse?.cancel(); scope.cancel(); tts?.shutdown(); recognizer?.destroy()
         runCatching { wm.removeView(orb) }; runCatching { wm.removeView(panel) }
     }
 
     private fun togglePanel() {
         panelOpen = !panelOpen
+        if (panelOpen) {
+            // Open beside the orb, kept fully on screen.
+            val m = svc.resources.displayMetrics
+            val pw = panelLp.width
+            panelLp.x = if (orbLp.x + dp(32) < m.widthPixels / 2) orbLp.x + dp(72) else orbLp.x - pw - dp(8)
+            panelLp.x = panelLp.x.coerceIn(dp(8), (m.widthPixels - pw - dp(8)).coerceAtLeast(dp(8)))
+            panelLp.y = orbLp.y.coerceIn(dp(24), (m.heightPixels - dp(520)).coerceAtLeast(dp(24)))
+            wm.updateViewLayout(panel, panelLp)
+        } else setFocusableMode(false)
         panel.visibility = if (panelOpen) View.VISIBLE else View.GONE
-        if (!panelOpen) setFocusableMode(false)
         updateStatus()
     }
 
@@ -170,20 +224,27 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     fun updateStatus() {
         val obs = KodosAccessibilityService.observing
         val pkg = svc.lastPackage
-        status.text = if (obs) "● OBSERVING  ${if (pkg.isEmpty()) "" else AppLauncher.labelFor(svc, pkg)}" else "○ PAUSED — not reading screen"
-        status.setTextColor(if (obs) NEON else 0xFFFFAB00.toInt())
-        privacyBtn.text = if (obs) "Pause observing" else "Resume observing"
-        orb.background = box(Color.BLACK, if (agent.running) RED else if (obs) NEON else 0xFFFFAB00.toInt(), oval = true)
+        val app = if (pkg.isEmpty()) "" else AppLauncher.labelFor(svc, pkg)
+        val color = if (agent.running) K.DANGER else if (obs) K.OK else K.WARN
+        status.text = if (agent.running) "RUNNING" else if (obs) "OBSERVING  $app".trim() else "PAUSED · not reading screen"
+        status.setTextColor(if (obs && !agent.running) K.ACCENT else color)
+        (statusDot.background as GradientDrawable).setColor(color)
+        privacyBtn.text = if (obs) "Pause" else "Resume"
+        val ring = if (agent.running) K.DANGER else if (obs) K.ACCENT else K.WARN
+        orb.background = orbDrawable(ring); orb.setTextColor(ring)
+        outlineColors(ring)
     }
 
-    private fun onRunning(r: Boolean) { updateStatus(); stopBtn.alpha = if (r) 1f else 0.5f }
+    private fun outlineColors(c: Int) { orb.outlineSpotShadowColor = c; orb.outlineAmbientShadowColor = c }
+
+    private fun onRunning(r: Boolean) { updateStatus(); stopBtn.alpha = if (r) 1f else 0.5f; breathe(!r) }
 
     private fun submit() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) return
         input.setText("")
         (svc.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
-        setFocusableMode(false) // give focus back to the app being controlled
+        setFocusableMode(false) // return focus to the app being controlled
         agent.run(t)
     }
 
@@ -196,17 +257,17 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private suspend fun askConfirm(msg: String): Boolean {
         val d = CompletableDeferred<Boolean>(); confirmation = d
-        confirmText.text = "⚠ $msg"; confirmRow.visibility = View.VISIBLE
+        confirmText.text = "⚠  $msg"; confirmBox.visibility = View.VISIBLE
         if (!panelOpen) togglePanel()
         speak("Please confirm. $msg")
-        return try { d.await() } finally { confirmRow.visibility = View.GONE; confirmation = null }
+        return try { d.await() } finally { confirmBox.visibility = View.GONE; confirmation = null }
     }
 
     private fun resolveConfirm(v: Boolean) { confirmation?.complete(v) }
 
     private fun startListening() {
         if (svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            appendLog("Microphone permission missing — open the KODOS app and tap 'Grant microphone'."); return
+            appendLog("Microphone permission missing — open the KODOS app and tap Grant."); return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(svc)) { appendLog("No speech recognizer available on this device."); return }
         recognizer?.destroy()
@@ -229,4 +290,6 @@ class OverlayController(private val svc: KodosAccessibilityService) {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
         }
     }
+
+    private companion object { const val ViewGroup_WRAP = android.view.ViewGroup.LayoutParams.WRAP_CONTENT }
 }

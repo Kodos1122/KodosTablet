@@ -38,6 +38,8 @@ class CoreClient(ctx: Context) {
         (URL(BASE + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method; connectTimeout = 8000; readTimeout = timeoutMs
             setRequestProperty("Content-Type", "application/json"); setRequestProperty("Cookie", cookieHeader())
+            // Required by KODOS Core on every non-GET /api request (CSRF guard); without it the server answers 403.
+            setRequestProperty("X-Kodos-Request", "1")
             if (body != null) { doOutput = true; outputStream.use { it.write(body.toByteArray()) } }
         }
 
@@ -48,6 +50,7 @@ class CoreClient(ctx: Context) {
     suspend fun signIn(email: String, password: String): String? = withContext(Dispatchers.IO) {
         try {
             val c = open("/api/auth/signin", "POST", JSONObject().put("email", email).put("password", password).toString())
+            if (c.responseCode == 401 || c.responseCode == 400) return@withContext "Wrong email or password."
             if (c.responseCode != 200) return@withContext "Sign-in failed (HTTP ${c.responseCode})"
             saveCookies(c); prefs.edit().putString("email", email).remove("conversation").apply(); null
         } catch (e: Exception) { "Cannot reach KODOS Core: ${e.javaClass.simpleName}. Is Tailscale on?" }

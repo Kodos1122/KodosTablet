@@ -31,3 +31,8 @@ Legend: DONE = observed working · BUILT = compiled, not yet run on device · BL
 
 ## Phase 7 — Physical testing
 - NOT RUN (no device). No results claimed.
+
+## v0.1.1
+- FIXED KODOS Core sign-in 403: server middleware requires header `X-Kodos-Request: 1` on non-GET /api calls (kodosspace backend/main.py). Verified with curl: without header 403, with header the request reaches auth (401 for a fake login). Not yet verified with the owner's real login on the tablet.
+- UI redesigned with kodosspace tokens (colours, glass cards, cyan gradient button, eyebrow labels, welcome copy, animated cognitive core), 8dp grid, 48dp touch targets, edge-to-edge insets, centered max-width column, snap-to-edge orb. Not visually verified on device (no ADB device available to me); built and unit-tested only.
+- Artifact: artifacts/KodosTablet-v0.1.1.apk
