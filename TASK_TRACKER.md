@@ -107,3 +107,4 @@ Tablet was NOT connected via ADB during this work; nothing below was run on the 
 - **BLOCKER: first real `codex exec` prompt failed — "You've hit your usage limit … try again at Dec 10th, 2026 8:13 PM" (ChatGPT plan quota). No prompt completed; no response-latency number exists. Not bypassed.**
 - Claude Code 2.1.337: native install impossible on Termux — "Native binaries for linux-arm64-android are not available on this release channel." Trying proot-distro Ubuntu (glibc linux-arm64); result pending.
 - RAM: device total 7836 MB, ~170 MB free before any CLI ran (OS caches); no per-CLI RAM measured yet.
+- Claude Code 2.1.337 RUNS inside `proot-distro` Ubuntu (aarch64, Node 22.22.1): `claude --version` ≈ 228 ms. Not yet signed in; no prompt run; not yet connected to MCP (Termux loopback is shared with proot, so http://127.0.0.1:8765 should be reachable — untested).
