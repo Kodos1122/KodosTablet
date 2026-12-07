@@ -37,6 +37,7 @@ class SkillStore(val dir: File) {
         if (name.endsWith(".json")) {
             val j = try { JSONObject(content) } catch (e: Exception) { return "Error: invalid JSON (${e.message})." }
             if (!j.has("package") || j.optJSONArray("workflows") == null) return "Error: skill JSON needs \"package\" and a \"workflows\" array."
+            validate(j)?.let { return "Error: $it" }
             j.put("verified", false); j.remove("verified_by")
             val wfs = j.getJSONArray("workflows")
             for (i in 0 until wfs.length()) wfs.optJSONObject(i)?.put("verified", false)
@@ -51,9 +52,35 @@ class SkillStore(val dir: File) {
         f.writeText(content); return "Saved $name."
     }
 
+    /** Structural + safety checks for agent-written skills. Returns a problem description or null. */
+    private fun validate(j: JSONObject): String? {
+        val wfs = j.getJSONArray("workflows")
+        if (wfs.length() == 0 || wfs.length() > 16) return "a skill needs 1–16 workflows."
+        for (i in 0 until wfs.length()) {
+            val w = wfs.optJSONObject(i) ?: return "workflow $i is not an object."
+            val steps = w.optJSONArray("steps") ?: return "workflow ${w.optString("name")} has no steps."
+            if (w.optString("name").isBlank() || steps.length() == 0 || steps.length() > 14) return "workflow ${w.optString("name")} needs a name and 1–14 steps."
+            if (w.optString("expect").isBlank()) return "workflow ${w.optString("name")} needs an \"expect\" marker."
+            for (k in 0 until steps.length()) {
+                val st = steps.optJSONObject(k) ?: return "bad step."
+                val d = st.optString("do"); val a = st.optString("arg")
+                if (d !in setOf("open_app", "tap", "scroll", "back")) return "step action '$d' is not allowed in saved skills (allowed: open_app, tap, scroll, back; typing user content is never saved)."
+                if (a.length > 80) return "step argument too long."
+                if (d == "tap" && CommandParser.isSensitiveLabel(a)) return "a saved skill may not tap '$a' (send/pay/delete-type actions always need a live confirmation)."
+            }
+        }
+        return null
+    }
+
     /** Skill files written since the last [takeDirty]; the app verifies these. */
     val dirty = linkedSetOf<String>()
     fun takeDirty(): List<String> = dirty.toList().also { dirty.clear() }
+
+    /** Skill files with workflows that were never replayed (survives app restarts, unlike [dirty]). */
+    fun pending(): List<String> = list().filter { it.endsWith(".json") }.filter { n ->
+        val w = skill(n)?.optJSONArray("workflows") ?: return@filter false
+        (0 until w.length()).any { val o = w.getJSONObject(it); !o.optBoolean("verified") && !o.optBoolean("tried") }
+    }
 
     fun skill(name: String): JSONObject? = read(name)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
 
@@ -62,7 +89,7 @@ class SkillStore(val dir: File) {
         val wfs = j.getJSONArray("workflows"); var any = false; var all = true
         for (i in 0 until wfs.length()) {
             val w = wfs.getJSONObject(i); val ok = results[w.optString("name")] == true
-            w.put("verified", ok); if (ok) any = true else all = false
+            w.put("verified", ok); w.put("tried", true); if (ok) any = true else all = false
         }
         j.put("verified", any && all); j.put("verified_by", by)
         File(dir, name).writeText(j.toString(1))
@@ -76,6 +103,13 @@ class SkillStore(val dir: File) {
             for (i in 0 until w.length()) if (w.getJSONObject(i).optString("name") == wf) return n to w.getJSONObject(i)
         }
         return null
+    }
+
+    data class Ref(val file: String, val app: String, val pkg: String, val workflow: String, val verified: Boolean)
+    fun workflows(): List<Ref> = list().filter { it.endsWith(".json") }.flatMap { n ->
+        val j = skill(n) ?: return@flatMap emptyList<Ref>()
+        val w = j.optJSONArray("workflows") ?: return@flatMap emptyList<Ref>()
+        (0 until w.length()).map { w.getJSONObject(it) }.map { Ref(n, j.optString("app"), j.optString("package"), it.optString("name"), it.optBoolean("verified")) }
     }
 
     /** One line per skill for the agent prompt: ✓ marks workflows the app has verified by replay. */
@@ -100,10 +134,12 @@ object Engines {
     private val mechanical = Regex("^(open|go to|tap|click|scroll|search|play|go back|show)\\b", RegexOption.IGNORE_CASE)
 
     /** auto: short mechanical commands → Codex first (fast), open-ended/long → Claude first; the other is the fallback. */
+    fun isMechanical(goal: String) = goal.length < 70 && mechanical.containsMatchIn(goal.trim())
+
     fun order(pref: String, goal: String): List<String> = when (pref) {
         CLAUDE -> listOf(CLAUDE)
         CODEX -> listOf(CODEX)
-        else -> if (goal.length < 70 && mechanical.containsMatchIn(goal.trim())) listOf(CODEX, CLAUDE) else listOf(CLAUDE, CODEX)
+        else -> if (isMechanical(goal)) listOf(CODEX, CLAUDE) else listOf(CLAUDE, CODEX)
     }
 
     /** Output that means "this engine can't help right now, try the other". */
@@ -128,4 +164,25 @@ object PromptBuilder {
         "Learn the Android app \"$label\" ($pkg). Open it, visit its main navigation sections by tapping their labels (observe_screen after each), and go back. " +
             "Do not open content (videos, mails, chats), sign in, change settings or purchase anything. Then write the skill with skill_write(\"$pkg.json\", …) using stable generic markers, " +
             "and reply with one sentence saying what you learned."
+}
+
+/** Zero-LLM fast path: maps a short command like "open YouTube subscriptions" to a verified workflow. */
+object SkillMatcher {
+    private val filler = setOf("open", "go", "to", "the", "show", "me", "tab", "page", "screen", "in", "on", "app", "please", "and", "my", "open_", "launch", "start", "take", "now", "section", "view", "of")
+    private fun words(t: String) = t.lowercase().replace('_', ' ').split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+
+    /** Returns the verified workflow that fully explains the command, or null (then an AI engine is used). */
+    fun match(goal: String, refs: List<SkillStore.Ref>): SkillStore.Ref? {
+        val g = words(goal).toSet(); if (g.isEmpty() || g.size > 8) return null
+        var best: SkillStore.Ref? = null; var bestScore = 0
+        for (r in refs.filter { it.verified }) {
+            val appW = words(r.app).toSet(); val wfW = words(r.workflow).filter { it !in filler }.toSet()
+            if (wfW.isEmpty() || !g.containsAll(appW) || !g.containsAll(wfW)) continue
+            val explained = appW + wfW + filler
+            if (!explained.containsAll(g)) continue          // leftover words = something the skill doesn't cover
+            val score = appW.size + wfW.size * 2
+            if (score > bestScore) { best = r; bestScore = score }
+        }
+        return best
+    }
 }

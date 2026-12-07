@@ -39,22 +39,28 @@ object McpServer {
     fun start(c: Context, tools: ScreenTools, skills: SkillTools) {
         if (running || !enabled(c)) return
         if (server != null) stop() // a half-dead server (listening but not accepting) is replaced
-        val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO); scope = sc
-        val cs = CoroutineScope(SupervisorJob() + Dispatchers.IO); conns = cs
+        val eh = CoroutineExceptionHandler { _, e -> onActivity?.invoke("MCP server error: ${e.javaClass.simpleName}: ${e.message}") }
+        val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO + eh); scope = sc
+        val cs = CoroutineScope(SupervisorJob() + Dispatchers.IO + eh); conns = cs
         val tok = token(c)
         val proto = McpProtocol({ ScreenTools.mcpTools().also { a -> val k = SkillTools.mcpTools(); for (i in 0 until k.length()) a.put(k.get(i)) } }) { name, args ->
-            onActivity?.invoke("MCP ▶ $name ${args.toString().take(80)}")
-            if (name == "screenshot") {
-                val s = KodosAccessibilityService.instance
-                if (s == null) McpProtocol.McpResult("Error: accessibility service is not running.", isError = true)
-                else { val (jpg, msg) = s.screenshotJpeg(); if (jpg != null) McpProtocol.McpResult("Screenshot captured.", jpg) else McpProtocol.McpResult(msg, isError = true) }
-            } else if (name in skills.names) {
-                val t = skills.call(name, args)
-                McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Workflow failed"))
-            } else {
-                val t = tools.call(name, args)
-                McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Unknown"))
-            }
+            try {
+                withTimeout(120_000) {
+                    if (name == "screenshot") {
+                        val s = KodosAccessibilityService.instance
+                        if (s == null) McpProtocol.McpResult("Error: accessibility service is not running.", isError = true)
+                        else { val (jpg, msg) = s.screenshotJpeg(); if (jpg != null) McpProtocol.McpResult("Screenshot captured.", jpg) else McpProtocol.McpResult(msg, isError = true) }
+                    } else if (name in skills.names) {
+                        val t = skills.call(name, args)
+                        McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Workflow failed"))
+                    } else {
+                        val t = tools.call(name, args)
+                        McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Unknown"))
+                    }
+                }
+            } catch (e: TimeoutCancellationException) { McpProtocol.McpResult("Error: tool '$name' timed out after 120 s.", isError = true)
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) { McpProtocol.McpResult("Error: $name failed (${e.javaClass.simpleName}: ${e.message}).", isError = true) }
         }
         val ss = try { ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1")) } catch (e: Exception) { onActivity?.invoke("MCP server failed to start: ${e.message}"); return }
         server = ss

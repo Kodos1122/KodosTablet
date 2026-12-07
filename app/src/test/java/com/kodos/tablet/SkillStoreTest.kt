@@ -41,3 +41,23 @@ class SkillStoreTest {
         assertTrue(p.contains("RULES") && p.contains("- idx") && p.contains("open gmail") && p.contains("skill_write") && p.endsWith("open gmail"))
     }
 }
+
+class SkillMatcherTest {
+    private fun ref(app: String, wf: String, v: Boolean = true) = SkillStore.Ref("x.json", app, "p", wf, v)
+    private val refs = listOf(ref("YouTube", "open_subscriptions"), ref("YouTube", "open_home"), ref("YouTube", "open_shorts", false), ref("Gmail", "open_inbox"))
+    @Test fun matchesShortCommand() = assertEquals("open_subscriptions", SkillMatcher.match("Open YouTube subscriptions", refs)?.workflow)
+    @Test fun matchesWithFiller() = assertEquals("open_subscriptions", SkillMatcher.match("please show me the subscriptions tab in YouTube", refs)?.workflow)
+    @Test fun unverifiedNeverMatches() = assertNull(SkillMatcher.match("open youtube shorts", refs))
+    @Test fun extraIntentFallsThroughToAi() = assertNull(SkillMatcher.match("open youtube subscriptions and play the first video", refs))
+    @Test fun wrongAppNoMatch() = assertNull(SkillMatcher.match("open subscriptions", refs))
+}
+
+class SkillValidationTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private fun s() = SkillStore(tmp.newFolder())
+    private fun sk(steps: String, expect: String = "A") = """{"app":"X","package":"com.x","workflows":[{"name":"w","steps":$steps,"expect":"$expect"}]}"""
+    @Test fun typingIsNotSavedInSkills() = assertTrue(s().write("a.json", sk("""[{"do":"type","arg":"hello"}]""")).startsWith("Error"))
+    @Test fun sensitiveTapIsNotSaved() = assertTrue(s().write("a.json", sk("""[{"do":"tap","arg":"Send"}]""")).startsWith("Error"))
+    @Test fun needsExpectMarker() = assertTrue(s().write("a.json", sk("""[{"do":"tap","arg":"Home"}]""", "")).startsWith("Error"))
+    @Test fun okSkillSaved() = assertTrue(s().write("a.json", sk("""[{"do":"open_app","arg":"X"},{"do":"tap","arg":"Home"}]""")).startsWith("Saved"))
+}

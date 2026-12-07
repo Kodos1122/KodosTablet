@@ -41,7 +41,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("AI that sees and controls your screen  ·  v0.5.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("AI that sees and controls your screen  ·  v0.6.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- Voice call ----
@@ -50,7 +50,7 @@ class MainActivity : Activity() {
             val err = ListenService.toggle(this); if (err != null) note.text = err; render()
         }
         val callCard = card().apply {
-            addView(caption("Live voice call"))
+            addView(cardTitle("📞", "Live voice call"))
             addView(label("Talk to ChatGPT's realtime voice. It sees your screen and operates apps while you speak; interrupt it any time.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
             addView(callBtn, lp().margins(this@MainActivity, t = 16))
             addView(note, lp().margins(this@MainActivity, t = 12))
@@ -63,7 +63,7 @@ class MainActivity : Activity() {
         val neg = DisplayPlan.negotiate(pw, ph, null)
         val prof = DisplayPlan.chooseProfile(maxHz, hwDecoderAvailable(), 0)
         val connectCard = card().apply {
-            addView(caption("KODOS Connect  ·  Windows desktop"))
+            addView(cardTitle("🖥", "KODOS Connect", "WINDOWS DESKTOP", K.ACCENT))
             addView(label("Your laptop's real desktop, fullscreen on this tablet, streamed over your local network with hardware video. No internet or AI needed.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
             val info = listOf("Panel ${pw}×${ph} · up to ${maxHz.toInt()} Hz", "Request ${neg.width}×${neg.height} · profile ${prof.label} (${prof.fps} fps, ${prof.bitrateMbps} Mbps)", neg.note)
             addView(label(info.joinToString(System.lineSeparator()), 12f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 12))
@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             Secrets.put(this, name, v); f.setText(""); note.text = "$who key saved, encrypted on this device."; render()
         }
         val keysCard = card().apply {
-            addView(caption("AI accounts"))
+            addView(cardTitle("🔑", "AI accounts"))
             addView(label("Paste an API key from platform.openai.com (ChatGPT realtime voice) and/or console.anthropic.com (Claude). Keys are encrypted with Android Keystore and never leave this tablet except to call that provider. ChatGPT / Claude app subscriptions can't be used; API usage is billed per use.", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
             addView(caption("OpenAI"), lp().margins(this@MainActivity, t = 16))
             addView(openaiField, lp().margins(this@MainActivity, t = 8))
@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         }
         mcpToggle = button("", "primary") { McpServer.setEnabled(this, !McpServer.enabled(this)); if (!McpServer.enabled(this)) McpServer.stop() else KodosAccessibilityService.instance?.overlayController()?.startMcp(); mcpRender() }
         val mcpCard = card().apply {
-            addView(caption("CLI engines (MCP)"))
+            addView(cardTitle("⚙", "CLI engines · Claude & Codex", if (McpServer.enabled(this@MainActivity)) "MCP ON" else "MCP OFF", if (McpServer.enabled(this@MainActivity)) K.OK else K.WARN))
             addView(mcpInfo, lp().margins(this@MainActivity, t = 8))
             addView(termuxInfo, lp().margins(this@MainActivity, t = 8))
             addView(button("Allow Termux commands") { requestPermissions(arrayOf(TermuxBridge.PERM), 2) }, lp().margins(this@MainActivity, t = 8))
@@ -134,12 +134,12 @@ class MainActivity : Activity() {
         openai = statusRow("OpenAI (voice call)", "") {}
         claude = statusRow("Claude (typed commands)", "") {}
         val statusCard = card().apply {
-            addView(caption("System"))
+            addView(cardTitle("🛡", "System"))
             listOf(a11y, mic, openai, claude).forEach { addView(rowView(it), lp().margins(this@MainActivity, t = 8)) }
         }
 
         val guide = card().apply {
-            addView(caption("How it works"))
+            addView(cardTitle("💡", "How it works"))
             addView(label("Enable accessibility, and the glowing K orb floats over every app. Tap it for the panel, drag to move, long-press to STOP everything.", 14f, K.TEXT).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
             addView(label("KODOS never reads password fields or protected apps, asks you to confirm before sending, paying or deleting, only opens email drafts, and shows OBSERVING whenever it can read the screen. Screen text is sent to the AI provider you chose while it is working.", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
         }

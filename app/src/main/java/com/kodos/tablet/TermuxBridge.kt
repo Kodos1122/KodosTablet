@@ -41,10 +41,10 @@ object TermuxBridge {
     }
 
     /** engine = "claude" | "codex". Waits up to [timeoutMs] for the CLI to finish. */
-    suspend fun run(c: Context, engine: String, prompt: String, token: String, timeoutMs: Long = 240_000): Out {
+    suspend fun run(c: Context, engine: String, prompt: String, token: String, effort: String = "", timeoutMs: Long = 240_000): Out {
         if (!ready(c)) return Out(-1, "Termux bridge not ready (install Termux, grant the Run-commands permission).")
         val id = ids.incrementAndGet(); val d = CompletableDeferred<Out>(); pending[id] = d
-        send(c, arrayOf(engine, prompt, token), id)?.let { pending.remove(id); return Out(-1, it) }
+        send(c, arrayOf(engine, prompt, token, effort), id)?.let { pending.remove(id); return Out(-1, it) }
         return withTimeoutOrNull(timeoutMs) { d.await() }.also { if (it == null) pending.remove(id) } ?: Out(-2, "$engine timed out after ${timeoutMs / 1000}s.")
     }
 

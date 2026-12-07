@@ -24,5 +24,5 @@ object AppLauncher {
 
     fun labelFor(ctx: Context, pkg: String): String = try {
         ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
-    } catch (_: Exception) { pkg }
+    } catch (_: Exception) { pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() } }
 }

@@ -30,6 +30,8 @@ class KodosAccessibilityService : AccessibilityService() {
 
     private var overlay: OverlayController? = null
     @Volatile var lastPackage: String = ""
+    /** Uptime of the last window/content change; lets tools wait for the UI to settle instead of sleeping a fixed time. */
+    @Volatile private var lastEventAt = 0L
 
     override fun onServiceConnected() {
         instance = this
@@ -37,6 +39,7 @@ class KodosAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.packageName != packageName) lastEventAt = android.os.SystemClock.uptimeMillis()
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = event.packageName?.toString() ?: return
             if (p != packageName && !p.startsWith("com.android.systemui")) {
@@ -59,12 +62,31 @@ class KodosAccessibilityService : AccessibilityService() {
 
     // ---------- reading ----------
 
-    /** Root of the foreground app window (never KODOS's own overlay). */
+    /**
+     * Root of the foreground app window (never KODOS's own overlay, never a picture-in-picture mini-player).
+     * Prefers the active window; otherwise the largest app window.
+     */
     private fun appRoot(): AccessibilityNodeInfo? {
+        val cands = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !(android.os.Build.VERSION.SDK_INT >= 33 && it.isInPictureInPictureMode) }
+            .mapNotNull { w -> w.root?.takeIf { it.packageName != packageName }?.let { r -> w to r } }
+        cands.firstOrNull { it.first.isActive }?.let { return it.second }
+        cands.maxByOrNull { val r = Rect(); it.first.getBoundsInScreen(r); r.width().toLong() * r.height() }?.let { return it.second }
         rootInActiveWindow?.let { if (it.packageName != packageName) return it }
-        return windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .mapNotNull { it.root }.firstOrNull { it.packageName != packageName }
+        return null
     }
+
+    /** Roots of every visible non-KODOS window (used to guard taps wherever they land). */
+    private fun allRoots(): List<AccessibilityNodeInfo> = windows.mapNotNull { it.root }.filter { it.packageName != packageName }
+
+    /** Waits (up to [maxMs]) until [pkg] is in the foreground, then lets the UI settle. */
+    suspend fun awaitPackage(pkg: String, maxMs: Long = 5000) {
+        val end = android.os.SystemClock.uptimeMillis() + maxMs
+        while (android.os.SystemClock.uptimeMillis() < end && foregroundPackage() != pkg) kotlinx.coroutines.delay(100)
+        settle(250, 1500)
+    }
+
+    /** True when the foreground app window cannot be read, so coordinate taps would be blind. */
+    fun unreadable(): Boolean = appRoot() == null
 
     fun foregroundPackage(): String = appRoot()?.packageName?.toString() ?: lastPackage
 
@@ -113,7 +135,7 @@ class KodosAccessibilityService : AccessibilityService() {
     /** Compact element list for AI models: label, flags and tap coordinates. */
     fun outline(max: Int = 60): String {
         if (!observing) return "Screen observation is paused by the user."
-        val s = snapshot() ?: return "No app window is visible."
+        val s = snapshot() ?: return "No app window is visible. [" + "ria=${rootInActiveWindow?.packageName} " + windows.joinToString { "t${it.type} a${it.isActive} pip${if (android.os.Build.VERSION.SDK_INT >= 33) it.isInPictureInPictureMode else false} root=${it.root?.packageName}" } + "]"
         if (s.redacted == -1) return "${s.pkg} is a protected app; KODOS will not read or control it."
         val m = resources.displayMetrics
         val sb = StringBuilder("App: ${AppLauncher.labelFor(this, s.pkg)} (${s.pkg}). Screen ${m.widthPixels}x${m.heightPixels}. Elements:\n")
@@ -147,6 +169,26 @@ class KodosAccessibilityService : AccessibilityService() {
         return exact ?: partial
     }
 
+    /** Label + view id of the smallest visible element under a screen point (for guarding coordinate taps). */
+    fun labelAt(x: Int, y: Int): String {
+        var best: AccessibilityNodeInfo? = null; var bestArea = Long.MAX_VALUE
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 40) return
+            if (n.isVisibleToUser) {
+                val r = Rect(); n.getBoundsInScreen(r)
+                if (r.contains(x, y)) { val a = r.width().toLong() * r.height(); if (a in 1 until bestArea) { best = n; bestArea = a } }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        allRoots().forEach { walk(it, 0) }
+        val sb = StringBuilder(); var c = best; var up = 0
+        while (c != null && up++ < 3) {
+            c.text?.let { sb.append(it).append(' ') }; c.contentDescription?.let { sb.append(it).append(' ') }; c.viewIdResourceName?.let { sb.append(it.substringAfterLast('/')).append(' ') }
+            c = c.parent
+        }
+        return sb.toString().trim()
+    }
+
     suspend fun tap(label: String): Boolean {
         var n = findNode(label) ?: return false
         var c: AccessibilityNodeInfo? = n
@@ -161,6 +203,21 @@ class KodosAccessibilityService : AccessibilityService() {
         val s = snapshot() ?: return null
         val item = s.items.firstOrNull { it.clickable && it.label.isNotBlank() && hints.any { h -> it.label.contains(h, true) } } ?: return null
         return if (tapAt(item.bounds.exactCenterX(), item.bounds.exactCenterY())) item.label else null
+    }
+
+    /** Waits until the foreground app stops changing (no events for [quietMs]) — at least [minMs], at most [maxMs]. */
+    suspend fun settle(minMs: Long = 200, maxMs: Long = 1800, quietMs: Long = 280) {
+        val start = android.os.SystemClock.uptimeMillis()
+        kotlinx.coroutines.delay(minMs)
+        while (android.os.SystemClock.uptimeMillis() - start < maxMs && android.os.SystemClock.uptimeMillis() - lastEventAt < quietMs) kotlinx.coroutines.delay(50)
+    }
+
+    suspend fun longPressAt(x: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x, y) }, 750)
+
+    /** Presses the keyboard's Enter/Search/Send action on the focused field. */
+    fun pressEnter(): Boolean {
+        val f = appRoot()?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     suspend fun tapAt(x: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x, y) }, 60)
@@ -201,6 +258,23 @@ class KodosAccessibilityService : AccessibilityService() {
                 walk(root, 0); found
             } ?: return "no text field on screen"
         if (target.isPassword) return "refused: password field"
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) null else "field rejected text"
+    }
+
+    /** Sets text on the editable field whose hint/label contains [label]; with [orLast], falls back to the last editable on screen. */
+    fun typeInto(label: String, text: String, orLast: Boolean = false): String? {
+        val root = appRoot() ?: return "no app window"
+        val fields = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 40) return
+            if (n.isEditable && n.isVisibleToUser && !n.isPassword) fields += n
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        walk(root, 0)
+        fun has(n: AccessibilityNodeInfo) = listOf(n.hintText, n.text, n.contentDescription).any { it?.toString()?.contains(label, true) == true }
+        val target = fields.firstOrNull { has(it) } ?: (if (orLast) fields.lastOrNull() else null) ?: return "no '$label' field"
+        target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         return if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) null else "field rejected text"
     }

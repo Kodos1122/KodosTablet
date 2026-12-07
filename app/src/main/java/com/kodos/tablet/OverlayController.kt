@@ -32,8 +32,8 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private lateinit var orb: TextView
     private lateinit var panel: LinearLayout
-    private lateinit var log: TextView
-    private lateinit var scroll: ScrollView
+    private lateinit var chat: ChatView
+    private lateinit var engineChip: TextView
     private lateinit var input: EditText
     private lateinit var statusDot: View
     private lateinit var status: TextView
@@ -55,7 +55,6 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     val store = SkillStore(java.io.File(svc.filesDir, "skills")).also { seedSkills(it) }
     private val skillTools = SkillTools(store, tools) { s -> scope.launch { appendLog(s) } }
-    private lateinit var engineBtn: Button
 
     private fun seedSkills(st: SkillStore) {
         if (st.read(SkillStore.INSTRUCTIONS) == null) {
@@ -84,7 +83,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         if (key == null) { appendLog("  ? Set up the CLI engines or add a Claude API key in the KODOS app for open-ended commands."); return }
         appendLog("  ☁ Claude API is working…")
         val answer = try { ClaudeBrain(key, tools, { s -> scope.launch { appendLog(s) } }).run(goal) } catch (e: CancellationException) { throw e } catch (e: Exception) { "Claude error: ${e.message}" }
-        appendLog("  ✓ $answer"); speak(answer)
+        chat.assistant(answer, "Claude API"); speak(answer)
     }
 
     /** Runs the task on Claude/Codex CLI in Termux (with fallback to the other CLI). Returns true if an engine produced an answer. */
@@ -94,15 +93,33 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         if (!McpServer.running) { appendLog("  ⚠ MCP server is off — enable it in the KODOS app."); return false }
         val prompt = if (rawPrompt) goal else PromptBuilder.build(store.read(SkillStore.INSTRUCTIONS) ?: "", store.index(), store.lessons(), goal)
         val token = McpServer.token(svc)
+        val fast = !rawPrompt && Engines.isMechanical(goal)
         for (eng in Engines.order(pref, goal)) {
-            appendLog("  🖥 ${if (eng == Engines.CODEX) "Codex" else "Claude"} CLI working…")
-            val out = TermuxBridge.run(svc, eng, prompt, token)
-            if (Engines.shouldFallBack(out.exit, out.text)) { appendLog("  ✗ $eng: ${out.text.lines().firstOrNull().orEmpty().take(140)}"); continue }
-            appendLog("  ✓ ${out.text}"); speak(out.text.take(600))
+            val name = if (eng == Engines.CODEX) "Codex" else "Claude"
+            appendLog("  🖥 $name CLI working…")
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val out = TermuxBridge.run(svc, eng, prompt, token, effort = if (fast) "low" else "")
+            if (Engines.shouldFallBack(out.exit, out.text)) { appendLog("  ✗ $name: ${out.text.lines().firstOrNull().orEmpty().take(140).ifBlank { "failed (exit ${out.exit})" }}"); continue }
+            val sec = (android.os.SystemClock.elapsedRealtime() - t0) / 1000.0
+            chat.assistant(out.text, "$name CLI · %.0fs".format(sec)); speak(out.text.take(600))
             skillTools.verifyDirty()
             return true
         }
         return false
+    }
+
+    /** Entry for typed and spoken commands: a verified skill that fully explains the command runs with no AI at all. */
+    private fun runCommand(text: String) {
+        val ref = SkillMatcher.match(text, store.workflows())
+        if (ref == null) { agent.run(text); return }
+        chat.user(text)
+        agent.runCustom {
+            appendLog("  ⚡ skill ${ref.app} › ${ref.workflow} (no AI)")
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            val (ok, msg) = skillTools.runRef(ref)
+            if (ok) { chat.assistant("Done — ${ref.workflow.replace('_', ' ')} in ${ref.app}.", "skill · %.1fs".format((android.os.SystemClock.elapsedRealtime() - t0) / 1000.0)); speak("Done.") }
+            else { appendLog("  ✗ skill failed ($msg) — asking the AI instead"); aiFallback(text) }
+        }
     }
 
     /** Learn the app that is in front (the CLI explores it and writes a skill; the app then verifies it by replay). */
@@ -114,13 +131,15 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         agent.runCustom { cliRun(PromptBuilder.build(store.read(SkillStore.INSTRUCTIONS) ?: "", store.index(), store.lessons(), PromptBuilder.learn(label, pkg)), engine().let { if (it == Engines.API) Engines.AUTO else it }, rawPrompt = true) }
     }
 
-    private fun showSkills() { appendLog("📚 Skills (✓ verified):\n" + store.index().trim() + "\nLessons: " + store.lessons().replace("\n", " ").take(200)) }
+    private fun showSkills() { chat.assistant("Learned skills (✓ = verified, replayable with no AI):\n" + store.index().trim() + "\n\nLessons: " + store.lessons().replace("\n", " ").take(300), "skills")
+        if (store.pending().isNotEmpty()) agent.runCustom { appendLog("🔎 verifying unverified skills (no AI) — STOP cancels"); skillTools.verifyDirty(); appendLog("🔎 verification finished") }
+    }
 
     /** One spoken command: OpenAI transcription → same path as typed text. */
     private fun speakCommand() {
         if (CaptureService.active) { CaptureService.cancel(svc); appendLog("🎙 cancelled"); return }
         val err = CaptureService.start(svc, { s -> appendLog(s) }) { text, info ->
-            if (text == null) appendLog("🎙 $info") else { appendLog("🎙 “$text”"); agent.run(text) }
+            if (text == null) appendLog("⚠ 🎙 $info") else runCommand(text)
         }
         if (err != null) appendLog("🎙 $err")
     }
@@ -146,7 +165,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         ListenService.tools = tools; ListenService.log = { s -> appendLog(s) }; ListenService.onState = { updateStatus() }
         McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools, skillTools)
         updateStatus()
-        appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
+        chat.assistant("Hi — I can see and control this tablet. Type or tap 🎙 and tell me what to do.\n- open Gmail\n- what's on the screen\n- find my latest unread email and summarize it", "ready")
     }
 
     private fun buildOrb() {
@@ -196,80 +215,87 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         }
     }
 
+    private fun chip(text: String, kind: String = "ghost", onClick: () -> Unit) = svc.button(text, kind, onClick).apply {
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f); minWidth = 0; minimumWidth = 0; setPadding(dp(6), 0, dp(6), 0); maxLines = 1
+    }
+
     private fun buildPanel() {
         val screenW = svc.resources.displayMetrics.widthPixels
-        val panelW = minOf(dp(420), screenW - dp(32))
+        val panelW = minOf(dp(440), screenW - dp(32))
 
         statusDot = svc.dot(K.OK)
-        status = svc.label("", 12f, K.ACCENT, mono = true)
-        privacyBtn = svc.button("Pause") { KodosAccessibilityService.observing = !KodosAccessibilityService.observing; updateStatus() }
-            .apply { setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f); minWidth = 0; minimumWidth = 0; contentDescription = "Pause or resume screen observation" }
-        val minimize = svc.button("–") { togglePanel() }.apply { minWidth = 0; minimumWidth = 0; setPadding(0, 0, 0, 0); contentDescription = "Minimize panel" }
+        status = svc.label("", 12f, K.ACCENT, mono = true).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(190) }
+        privacyBtn = chip("Pause") { KodosAccessibilityService.observing = !KodosAccessibilityService.observing; updateStatus() }.apply { contentDescription = "Pause or resume screen observation" }
+        val minimize = chip("–") { togglePanel() }.apply { contentDescription = "Minimize panel" }
+        engineChip = svc.label("", 11f, K.ACCENT, mono = true).apply {
+            setPadding(dp(10), dp(5), dp(10), dp(5)); background = svc.shape(K.ACCENT_DIM, K.LINE_STRONG, 14); contentDescription = "AI engine; tap to change"
+            setOnClickListener { cycleEngine() }
+        }
 
+        val logo = svc.label("K", 16f, K.ACCENT, mono = true).apply { gravity = Gravity.CENTER; background = svc.shape(K.ACCENT_DIM, K.ACCENT, 12) }
         val header = row(svc).apply {
-            addView(svc.label("KODOS", 18f, K.ACCENT, mono = true).apply { letterSpacing = 0.18f }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(privacyBtn, LinearLayout.LayoutParams(-2, dp(K.TOUCH)).apply { rightMargin = dp(8) })
-            addView(minimize, LinearLayout.LayoutParams(dp(K.TOUCH), dp(K.TOUCH)))
-        }
-        val statusRow = row(svc).apply {
-            addView(statusDot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) })
-            addView(status)
+            addView(logo, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(10) })
+            addView(LinearLayout(svc).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(svc.label("KODOS", 16f, K.TEXT, mono = true).apply { letterSpacing = 0.18f })
+                addView(row(svc).apply {
+                    addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(6) }); addView(status)
+                }, lp().margins(svc, t = 3))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(privacyBtn, LinearLayout.LayoutParams(dp(72), dp(40)).apply { rightMargin = dp(6) })
+            addView(minimize, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
 
-        log = svc.label("", 13f, K.TEXT, mono = true).apply { setPadding(dp(12), dp(12), dp(12), dp(12)); setLineSpacing(0f, 1.15f); typeface = android.graphics.Typeface.MONOSPACE }
-        scroll = ScrollView(svc).apply { background = svc.shape(K.BG, K.LINE, 12); addView(log) }
+        chat = ChatView(svc)
 
         confirmText = svc.label("", 14f, K.WARN, bold = true)
         confirmBox = LinearLayout(svc).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = svc.shape(0x22FFB300, K.WARN, 12); setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = svc.shape(0x22FFB300, K.WARN, 14); setPadding(dp(14), dp(12), dp(14), dp(12))
             addView(confirmText)
             addView(row(svc).apply {
                 addView(svc.button("Yes, do it", "primary") { resolveConfirm(true) }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
                 addView(svc.button("No", "danger") { resolveConfirm(false) }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
-            }, lp().margins(svc, t = 8))
+            }, lp().margins(svc, t = 10))
         }
 
-        input = svc.field("Tell KODOS what to do…", InputType.TYPE_CLASS_TEXT).apply {
-            imeOptions = EditorInfo.IME_ACTION_SEND
+        // Input pill: mic · text · send
+        input = svc.field("Message KODOS…", InputType.TYPE_CLASS_TEXT).apply {
+            imeOptions = EditorInfo.IME_ACTION_SEND; background = null; setPadding(dp(4), 0, dp(4), 0)
             setOnTouchListener { v, e -> if (e.action == MotionEvent.ACTION_DOWN) setFocusableMode(true); v.performClick(); false }
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
-        val run = svc.button("Run", "primary") { submit() }
+        val micInline = svc.label("🎙", 18f, K.ACCENT).apply { gravity = Gravity.CENTER; contentDescription = "Speak a command (OpenAI transcription)"; setOnClickListener { speakCommand() } }
+        val sendInline = svc.label("➤", 16f, K.ON_ACCENT).apply {
+            gravity = Gravity.CENTER; contentDescription = "Send"
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8CF0FF.toInt(), K.ACCENT_2)).apply { cornerRadius = dp(18).toFloat() }
+            setOnClickListener { submit() }
+        }
         val inputRow = row(svc).apply {
-            addView(input, LinearLayout.LayoutParams(0, ViewGroup_WRAP, 1f).apply { rightMargin = dp(8) })
-            addView(run, LinearLayout.LayoutParams(dp(88), dp(K.TOUCH + 8)))
+            background = svc.shape(0xBF030A14.toInt(), K.LINE_STRONG, 24); setPadding(dp(6), dp(4), dp(6), dp(4))
+            addView(micInline, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addView(input, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(sendInline, LinearLayout.LayoutParams(dp(40), dp(40)))
         }
 
-        micBtn = svc.button("📞  Start voice call") { toggleListening() }.apply { contentDescription = "Start or end the live AI voice call" }
-        val mic = micBtn
-        stopBtn = svc.button("■  STOP", "danger") { stopAll() }
+        micBtn = chip("📞 Call") { toggleListening() }.apply { contentDescription = "Start or end the live AI voice call" }
+        stopBtn = chip("■ STOP", "danger") { stopAll() }
         val actions = row(svc).apply {
-            addView(mic, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
-            addView(stopBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
+            val w = { LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(6) } }
+            addView(micBtn, w()); addView(chip("🎓 Learn") { learnCurrentApp() }, w()); addView(chip("📚 Skills") { showSkills() }, w())
+            addView(stopBtn, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
 
-        engineBtn = svc.button("") { cycleEngine() }.apply { contentDescription = "Choose the AI engine" }
-        val voiceRow = row(svc).apply {
-            addView(svc.button("🎙  Speak") { speakCommand() }.apply { contentDescription = "Speak one command; transcribed with OpenAI" }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
-            addView(engineBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
-        }
-        val learnRow = row(svc).apply {
-            addView(svc.button("🎓  Learn app") { learnCurrentApp() }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
-            addView(svc.button("📚  Skills") { showSkills() }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
-        }
         panel = LinearLayout(svc).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = svc.shape(0xF2060C14.toInt(), K.ACCENT, 20, 1); elevation = dp(12).toFloat()
-            setPadding(dp(16), dp(12), dp(16), dp(16))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xF5081426.toInt(), 0xF5030A14.toInt())).apply { cornerRadius = dp(24).toFloat(); setStroke(dp(1), K.LINE_STRONG) }
+            elevation = dp(16).toFloat(); setPadding(dp(16), dp(14), dp(16), dp(16))
             addView(header)
-            addView(statusRow, lp().margins(svc, t = 4))
-            addView(scroll, lp(h = dp(200)).margins(svc, t = 12))
+            addView(engineChip, lp(w = -2).margins(svc, t = 10))
+            addView(chat.view, lp(h = dp(300)).margins(svc, t = 10))
             addView(confirmBox, lp().margins(svc, t = 8))
-            addView(inputRow, lp().margins(svc, t = 12))
-            addView(actions, lp().margins(svc, t = 8))
-            addView(voiceRow, lp().margins(svc, t = 8))
-            addView(learnRow, lp().margins(svc, t = 8))
+            addView(inputRow, lp().margins(svc, t = 10))
+            addView(actions, lp().margins(svc, t = 10))
         }
         panelLp = params(panelW, -2, false).apply { x = dp(16); y = dp(120); softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN }
         wm.addView(panel, panelLp)
@@ -326,13 +352,13 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         val pkg = svc.lastPackage
         val app = if (pkg.isEmpty()) "" else AppLauncher.labelFor(svc, pkg)
         val color = if (agent.running) K.DANGER else if (obs) K.OK else K.WARN
-        status.text = if (agent.running) "RUNNING" else if (obs) "OBSERVING  $app".trim() else "PAUSED · not reading screen"
+        status.text = if (agent.running) "WORKING…" else if (obs) "OBSERVING  $app".trim() else "PAUSED · not reading screen"
         status.setTextColor(if (obs && !agent.running) K.ACCENT else color)
         (statusDot.background as GradientDrawable).setColor(color)
         privacyBtn.text = if (obs) "Pause" else "Resume"
-        engineBtn.text = "⚙  " + engineLabel(engine())
+        engineChip.text = "⚙  " + engineLabel(engine())
         val lis = ListenService.running
-        micBtn.text = if (lis) "📞  End call" else "📞  Start voice call"; micBtn.applyKind(if (lis) "primary" else "ghost")
+        micBtn.text = if (lis) "📞 End" else "📞 Call"; micBtn.applyKind(if (lis) "primary" else "ghost")
         if (lis && !agent.running) status.text = status.text.toString() + "  ·  📞 LIVE CALL"
         val ring = if (agent.running) K.DANGER else if (obs) K.ACCENT else K.WARN
         orb.background = orbDrawable(ring); orb.setTextColor(ring)
@@ -341,7 +367,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private fun outlineColors(c: Int) { orb.outlineSpotShadowColor = c; orb.outlineAmbientShadowColor = c }
 
-    private fun onRunning(r: Boolean) { updateStatus(); stopBtn.alpha = if (r) 1f else 0.5f; breathe(!r) }
+    private fun onRunning(r: Boolean) { updateStatus(); stopBtn.alpha = if (r) 1f else 0.55f; breathe(!r); chat.working(r) }
 
     private fun submit() {
         val t = input.text.toString().trim()
@@ -349,13 +375,10 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         input.setText("")
         (svc.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
         setFocusableMode(false) // return focus to the app being controlled
-        agent.run(t)
+        runCommand(t)
     }
 
-    private fun appendLog(s: String) {
-        log.append(s + "\n"); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-        if (log.text.length > 6000) log.text = log.text.takeLast(4000)
-    }
+    private fun appendLog(s: String) { s.lines().forEach { chat.line(it) } }
 
     /** Spoken replies for typed/local commands via OpenAI speech. During a live call the model speaks for itself. */
     private fun speak(text: String) {
@@ -382,12 +405,14 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         }
     }
 
-    private suspend fun askConfirm(msg: String): Boolean {
+    /** Always runs on the main thread (callers include the MCP server's IO threads). Auto-declines after 90 s. */
+    private suspend fun askConfirm(msg: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        confirmation?.complete(false)
         val d = CompletableDeferred<Boolean>(); confirmation = d
         confirmText.text = "⚠  $msg"; confirmBox.visibility = View.VISIBLE
         if (!panelOpen) togglePanel()
         speak("Please confirm. $msg")
-        return try { d.await() } finally { confirmBox.visibility = View.GONE; confirmation = null }
+        try { withTimeoutOrNull(90_000) { d.await() } ?: false } finally { confirmBox.visibility = View.GONE; if (confirmation === d) confirmation = null }
     }
 
     private fun resolveConfirm(v: Boolean) { confirmation?.complete(v) }

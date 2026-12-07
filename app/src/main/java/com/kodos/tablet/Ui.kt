@@ -63,10 +63,19 @@ fun Context.caption(text: String, color: Int = K.MUTED) = label(text.uppercase()
 
 fun Context.card(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
-    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xCC0C1C31.toInt(), 0xB5050C1B.toInt())).apply {
-        cornerRadius = dp(18).toFloat(); setStroke(dp(1), K.LINE)
+    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xE60E2038.toInt(), 0xE5050C1B.toInt())).apply {
+        cornerRadius = dp(22).toFloat(); setStroke(dp(1), K.LINE_STRONG)
     }
-    val p = dp(20); setPadding(p, p, p, p)
+    elevation = dp(6).toFloat()
+    val p = dp(22); setPadding(p, p, p, p)
+}
+
+/** Card heading: tinted icon tile + title (+ optional status pill text on the right). */
+fun Context.cardTitle(icon: String, title: String, pill: String = "", pillColor: Int = K.OK): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+    addView(label(icon, 16f, K.ACCENT).apply { gravity = Gravity.CENTER; background = shape(K.ACCENT_DIM, K.LINE_STRONG, 12) }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(12) })
+    addView(label(title, 16f, K.TEXT).apply { typeface = K.SANS_MED }, LinearLayout.LayoutParams(0, -2, 1f))
+    if (pill.isNotEmpty()) addView(label(pill, 11f, pillColor, mono = true).apply { setPadding(dp(10), dp(5), dp(10), dp(5)); background = shape((pillColor and 0x00FFFFFF) or 0x22000000, (pillColor and 0x00FFFFFF) or 0x66000000, 12) })
 }
 
 /** primary = filled accent; ghost = outlined; danger = red outline. Always >= 48dp tall. */

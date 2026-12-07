@@ -27,10 +27,14 @@ class ScreenTools(
             Def("tap_at", "Tap screen coordinates (use for unlabeled elements, from observe_screen).", mapOf("x" to ("number" to "x pixel"), "y" to ("number" to "y pixel")), listOf("x", "y")),
             Def("type_text", "Type text into the focused or first text field. Never used for passwords.", mapOf("text" to ("string" to "Text to type")), listOf("text")),
             Def("scroll", "Scroll or swipe the screen.", mapOf("direction" to ("string" to "up, down, left or right")), listOf("direction")),
+            Def("long_press", "Press and hold at screen coordinates (opens context menus / selects text).", mapOf("x" to ("number" to "x pixel"), "y" to ("number" to "y pixel")), listOf("x", "y")),
+            Def("swipe", "Swipe/drag between two points (e.g. drag a slider, pull to refresh, switch pager page).", mapOf("x1" to ("number" to "start x"), "y1" to ("number" to "start y"), "x2" to ("number" to "end x"), "y2" to ("number" to "end y")), listOf("x1", "y1", "x2", "y2")),
+            Def("press_enter", "Press the keyboard action key (Enter / Search / Send) in the focused text field.", emptyMap(), emptyList()),
+            Def("list_apps", "List the installed launchable apps (names only).", emptyMap(), emptyList()),
             Def("go_back", "Press the Android back button.", emptyMap(), emptyList()),
             Def("go_home", "Go to the Android home screen.", emptyMap(), emptyList()),
             Def("open_url", "Open an https web page in Chrome.", mapOf("url" to ("string" to "https URL")), listOf("url")),
-            Def("compose_email_draft", "Open Gmail with a populated DRAFT. Never sends.", mapOf("to" to ("string" to "Recipient email"), "subject" to ("string" to "Subject"), "body" to ("string" to "Body text")), listOf("subject", "body")),
+            Def("compose_email_draft", "Open Gmail Compose and fill To/Subject/Body. Never sends.", mapOf("to" to ("string" to "Recipient email"), "subject" to ("string" to "Subject"), "body" to ("string" to "Body text")), listOf("subject", "body")),
             Def("screenshot", "Capture the screen as an image (MCP clients receive it as image content). Refused on protected screens.", emptyMap(), emptyList()),
             Def("wait", "Wait for the screen to settle.", mapOf("seconds" to ("number" to "1 to 5")), emptyList()),
         )
@@ -60,35 +64,62 @@ class ScreenTools(
         val s = svc() ?: return "Error: accessibility service is not running."
         log("  🛠 $name ${a.toString().take(120)}")
         val fg = s.foregroundPackage()
-        if (name in setOf("tap", "tap_at", "type_text", "scroll") && KodosAccessibilityService.isBlocked(fg))
+        if (name in setOf("tap", "tap_at", "type_text", "scroll", "long_press", "swipe", "press_enter") && KodosAccessibilityService.isBlocked(fg))
             return "Refused: $fg is a protected app (banking, wallet or password manager)."
         val result: String = when (name) {
             "observe_screen" -> return s.outline()
             "open_app" -> {
                 val app = AppLauncher.find(s, a.optString("name")) ?: return "No installed app matches '${a.optString("name")}'."
                 s.launch(AppLauncher.launchIntent(s, app) ?: return "Cannot launch ${app.label}.")
-                delay(1500); "Opened ${app.label}."
+                s.awaitPackage(app.pkg); "Opened ${app.label}."
             }
             "tap" -> {
                 val label = a.optString("label")
                 if (CommandParser.isSensitiveLabel(label) && !confirm("Tap '$label'? This may send or commit something.")) return "The user declined. Do not retry."
-                if (s.tap(label)) { delay(1000); "Tapped '$label'." } else return "No element labeled '$label' found.\n" + s.outline(30)
+                if (s.tap(label)) { s.settle(); "Tapped '$label'." } else return "No element labeled '$label' found.\n" + s.outline(30)
             }
-            "tap_at" -> { if (s.tapAt(a.optDouble("x").toFloat(), a.optDouble("y").toFloat())) { delay(1000); "Tapped." } else return "Tap failed." }
-            "type_text" -> { val e = s.typeText(a.optString("text")); if (e == null) { delay(500); "Typed." } else return "Could not type: $e" }
-            "scroll" -> { s.scroll(a.optString("direction", "down")); delay(700); "Scrolled ${a.optString("direction")}." }
-            "go_back" -> { s.back(); delay(800); "Went back." }
-            "go_home" -> { s.home(); delay(800); "Went home." }
+            "tap_at" -> {
+                if (s.unreadable()) return "Refused: this screen is not readable, so a coordinate tap would be blind. Go back or use open_app."
+                val at = s.labelAt(a.optDouble("x").toInt(), a.optDouble("y").toInt())
+                if (CommandParser.isSensitiveLabel(at) && !confirm("Tap the control at that spot ('${at.take(40)}')? This may send or commit something.")) return "The user declined. Do not retry."
+                if (s.tapAt(a.optDouble("x").toFloat(), a.optDouble("y").toFloat())) { s.settle(); "Tapped." } else return "Tap failed." }
+            "long_press" -> {
+                if (s.unreadable()) return "Refused: this screen is not readable, so a coordinate tap would be blind. Go back or use open_app."
+                val at = s.labelAt(a.optDouble("x").toInt(), a.optDouble("y").toInt())
+                if (CommandParser.isSensitiveLabel(at) && !confirm("Press and hold '${at.take(40)}'?")) return "The user declined. Do not retry."
+                if (s.longPressAt(a.optDouble("x").toFloat(), a.optDouble("y").toFloat())) { s.settle(); "Long-pressed." } else return "Long press failed." }
+            "swipe" -> { if (s.swipe(a.optDouble("x1").toFloat(), a.optDouble("y1").toFloat(), a.optDouble("x2").toFloat(), a.optDouble("y2").toFloat())) { s.settle(); "Swiped." } else return "Swipe failed." }
+            "press_enter" -> { if (s.pressEnter()) { s.settle(300, 2500); "Pressed Enter." } else return "No focused text field to press Enter in." }
+            "list_apps" -> return AppLauncher.installed(s).map { it.label }.distinct().sorted().joinToString(", ")
+            "type_text" -> { val e = s.typeText(a.optString("text")); if (e == null) { s.settle(150, 800); "Typed." } else return "Could not type: $e" }
+            "scroll" -> { s.scroll(a.optString("direction", "down")); s.settle(150, 1200); "Scrolled ${a.optString("direction")}." }
+            "go_back" -> { s.back(); s.settle(150, 1200); "Went back." }
+            "go_home" -> { s.home(); s.settle(150, 1200); "Went home." }
             "open_url" -> {
                 val u = a.optString("url"); if (!u.startsWith("https://")) return "Only https URLs are allowed."
                 s.launch(Intent(Intent.ACTION_VIEW, Uri.parse(u)).setPackage("com.android.chrome").also { if (it.resolveActivity(s.packageManager) == null) it.setPackage(null) })
-                delay(2000); "Opened $u."
+                s.settle(600, 3500); "Opened $u."
             }
             "compose_email_draft" -> {
-                val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + a.optString("to")))
-                    .putExtra(Intent.EXTRA_SUBJECT, a.optString("subject")).putExtra(Intent.EXTRA_TEXT, a.optString("body")).setPackage("com.google.android.gm")
-                if (i.resolveActivity(s.packageManager) == null) i.setPackage(null)
-                s.launch(i); delay(2000); "Draft opened in Gmail (not sent)."
+                // The mailto: compose screen is invisible to accessibility, so open Gmail's own Compose and fill it in.
+                val gm = "com.google.android.gm"
+                val li = s.packageManager.getLaunchIntentForPackage(gm)
+                if (li == null) {
+                    val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + a.optString("to")))
+                        .putExtra(Intent.EXTRA_SUBJECT, a.optString("subject")).putExtra(Intent.EXTRA_TEXT, a.optString("body"))
+                    s.launch(i); s.settle(600, 3000); return "Gmail is not installed; opened the default mail app with a draft (not sent)."
+                }
+                s.launch(li); s.awaitPackage(gm)
+                if (!s.tap("Compose")) return "Opened Gmail but could not find 'Compose'.\n" + s.outline(30)
+                s.settle(400, 2500)
+                val to = a.optString("to")
+                val errs = ArrayList<String>()
+                if (to.isNotBlank()) { s.typeText("$to,")?.let { errs += "to: $it" }; s.settle(300, 900) }
+                s.typeInto("Subject", a.optString("subject"))?.let { errs += "subject: $it" }
+                s.settle(150, 500)
+                s.typeInto("Compose email", a.optString("body"), orLast = true)?.let { errs += "body: $it" }
+                s.settle(200, 800)
+                if (errs.isEmpty()) "Draft filled in Gmail (NOT sent). Check it, then tap Send only if the user asked to send." else "Draft opened but: ${errs.joinToString("; ")}. Fix those fields manually."
             }
             "screenshot" -> return s.screenshot()
             "wait" -> { delay((a.optDouble("seconds", 1.0).coerceIn(0.5, 5.0) * 1000).toLong()); "Waited." }

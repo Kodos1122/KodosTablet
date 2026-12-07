@@ -1,11 +1,13 @@
 package com.kodos.tablet
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** MCP tools that let Claude/Codex read, write and run learned skills. Execution reuses ScreenTools (same guards). */
 class SkillTools(private val store: SkillStore, private val tools: ScreenTools, private val log: (String) -> Unit) {
+    private val gate = kotlinx.coroutines.sync.Mutex() // one replay/verification at a time
     companion object {
         private fun def(name: String, desc: String, props: Map<String, Pair<String, String>>, req: List<String>) =
             JSONObject().put("name", name).put("description", desc).put("inputSchema", JSONObject().put("type", "object")
@@ -31,10 +33,16 @@ class SkillTools(private val store: SkillStore, private val tools: ScreenTools, 
             when {
                 hit == null -> "Error: unknown skill workflow."
                 !hit.second.optBoolean("verified") -> "Refused: that workflow is not verified yet. Use the normal tools instead."
-                else -> { val (ok, msg) = replay(hit.second); if (ok) "Workflow completed; expected marker seen.\n$msg" else "Workflow failed: $msg" }
+                else -> { val (ok, msg) = gate.withLock { replay(hit.second) }; if (ok) "Workflow completed; expected marker seen.\n$msg" else "Workflow failed: $msg" }
             }
         }
         else -> "Unknown tool '$name'."
+    }
+
+    /** Zero-LLM fast path for a verified workflow found by [SkillMatcher]. */
+    suspend fun runRef(r: SkillStore.Ref): Pair<Boolean, String> {
+        val w = store.workflow(r.pkg, r.workflow)?.second ?: return false to "workflow missing"
+        return gate.withLock { replay(w) }
     }
 
     /** Replays a workflow with no AI. Returns (markerSeen, last screen outline or reason). */
@@ -44,7 +52,14 @@ class SkillTools(private val store: SkillStore, private val tools: ScreenTools, 
             val s = steps.getJSONObject(i); val arg = s.optString("arg")
             val r = when (s.optString("do")) {
                 "open_app" -> tools.call("open_app", JSONObject().put("name", arg))
-                "tap" -> tools.call("tap", JSONObject().put("label", arg))
+                "tap" -> {
+                    // A resumed app may still be loading or sit on a sub-screen: wait once, then back out (max twice) and retry.
+                    var r0 = tools.call("tap", JSONObject().put("label", arg))
+                    if (r0.startsWith("No element")) { delay(700); r0 = tools.call("tap", JSONObject().put("label", arg)) }
+                    var tries = 0
+                    while (r0.startsWith("No element") && tries++ < 2) { tools.call("go_back", JSONObject()); r0 = tools.call("tap", JSONObject().put("label", arg)) }
+                    r0
+                }
                 "type" -> tools.call("type_text", JSONObject().put("text", arg))
                 "scroll" -> tools.call("scroll", JSONObject().put("direction", arg))
                 "back" -> tools.call("go_back", JSONObject())
@@ -58,8 +73,8 @@ class SkillTools(private val store: SkillStore, private val tools: ScreenTools, 
     }
 
     /** Verify every workflow of freshly written skills (LLM-free replay) and record the result. */
-    suspend fun verifyDirty() {
-        for (file in store.takeDirty()) {
+    suspend fun verifyDirty() = gate.withLock {
+        for (file in (store.takeDirty() + store.pending()).distinct()) {
             val j = store.skill(file) ?: continue
             val wfs = j.optJSONArray("workflows") ?: continue
             val results = linkedMapOf<String, Boolean>()
