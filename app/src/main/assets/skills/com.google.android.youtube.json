@@ -1,0 +1,135 @@
+{
+ "app": "YouTube",
+ "package": "com.google.android.youtube",
+ "verified": true,
+ "verified_by": "LLM-free replay (orchestrate.mjs) + independent Codex 0.174.0 replay via MCP on TB351FU; both agree: home/subscriptions/you PASS, shorts FAIL",
+ "learned_by": "claude-code 2.1.337 via kodos-tablet MCP",
+ "screens": [
+  {
+   "name": "Home",
+   "reach": [
+    "tap:Home"
+   ],
+   "markers": [
+    "Home",
+    "Shorts",
+    "Subscriptions",
+    "You",
+    "Create",
+    "Search",
+    "Notifications",
+    "YouTube Premium",
+    "Explore Menu",
+    "All"
+   ]
+  },
+  {
+   "name": "Shorts",
+   "reach": [
+    "tap:Shorts"
+   ],
+   "markers": [
+    "Remix",
+    "Share",
+    "Save",
+    "Search",
+    "Notifications",
+    "YouTube Premium"
+   ]
+  },
+  {
+   "name": "Subscriptions",
+   "reach": [
+    "tap:Subscriptions"
+   ],
+   "markers": [
+    "Most relevant",
+    "All channels",
+    "Search",
+    "Notifications"
+   ]
+  },
+  {
+   "name": "You",
+   "reach": [
+    "tap:You"
+   ],
+   "markers": [
+    "Accounts",
+    "Settings",
+    "Downloads",
+    "View channel",
+    "Premium benefits",
+    "Search",
+    "Notifications"
+   ]
+  }
+ ],
+ "workflows": [
+  {
+   "name": "open_home",
+   "steps": [
+    {
+     "do": "open_app",
+     "arg": "YouTube"
+    },
+    {
+     "do": "tap",
+     "arg": "Home"
+    }
+   ],
+   "expect": "Explore Menu",
+   "verified": true
+  },
+  {
+   "name": "open_shorts",
+   "steps": [
+    {
+     "do": "open_app",
+     "arg": "YouTube"
+    },
+    {
+     "do": "tap",
+     "arg": "Home"
+    },
+    {
+     "do": "tap",
+     "arg": "Shorts"
+    }
+   ],
+   "expect": "Remix",
+   "verified": false,
+   "note": "flaky: expect marker Remix absent in 2/3 replays"
+  },
+  {
+   "name": "open_subscriptions",
+   "steps": [
+    {
+     "do": "open_app",
+     "arg": "YouTube"
+    },
+    {
+     "do": "tap",
+     "arg": "Subscriptions"
+    }
+   ],
+   "expect": "All channels",
+   "verified": true
+  },
+  {
+   "name": "open_you",
+   "steps": [
+    {
+     "do": "open_app",
+     "arg": "YouTube"
+    },
+    {
+     "do": "tap",
+     "arg": "You"
+    }
+   ],
+   "expect": "Accounts",
+   "verified": true
+  }
+ ]
+}

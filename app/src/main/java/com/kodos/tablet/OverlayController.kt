@@ -53,14 +53,75 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     private var claudeJob: Job? = null
     val agent = Agent(svc, scope, ::appendLog, ::speak, ::askConfirm, ::onRunning, ::aiFallback)
 
-    /** Anything the local parser doesn't know goes to the live call if one is open, else to Claude. */
+    val store = SkillStore(java.io.File(svc.filesDir, "skills")).also { seedSkills(it) }
+    private val skillTools = SkillTools(store, tools) { s -> scope.launch { appendLog(s) } }
+    private lateinit var engineBtn: Button
+
+    private fun seedSkills(st: SkillStore) {
+        if (st.read(SkillStore.INSTRUCTIONS) == null) {
+            val txt = svc.assets.open("INSTRUCTIONS.md").bufferedReader().readText()
+            java.io.File(st.dir, SkillStore.INSTRUCTIONS).writeText(txt)
+        }
+        for (n in svc.assets.list("skills") ?: emptyArray()) if (st.read(n) == null) java.io.File(st.dir, n).writeText(svc.assets.open("skills/$n").bufferedReader().readText())
+    }
+
+    private val ui get() = svc.getSharedPreferences("kodos_ui", Context.MODE_PRIVATE)
+    /** Engine: api (direct OpenAI/Claude API), auto, claude, codex. Defaults to auto when the Termux bridge is ready. */
+    private fun engine(): String = ui.getString("engine", null) ?: if (TermuxBridge.ready(svc)) Engines.AUTO else Engines.API
+    private fun engineLabel(e: String) = when (e) { Engines.AUTO -> "Auto (Codex/Claude)"; Engines.CLAUDE -> "Claude CLI"; Engines.CODEX -> "Codex CLI"; else -> "Direct API" }
+    private fun cycleEngine() {
+        val order = listOf(Engines.API, Engines.AUTO, Engines.CLAUDE, Engines.CODEX)
+        val next = order[(order.indexOf(engine()) + 1) % order.size]
+        ui.edit().putString("engine", next).apply(); updateStatus(); appendLog("⚙ engine → ${engineLabel(next)}")
+    }
+
+    /** Anything the local parser doesn't know goes to the chosen engine (live call → CLI engines → direct Claude API). */
     private suspend fun aiFallback(goal: String) {
         ListenService.session?.takeIf { it.connected }?.let { it.sendText(goal); appendLog("  → sent to the live call"); return }
+        val e = engine()
+        if (e != Engines.API) { if (cliRun(goal, e)) return }
         val key = Secrets.get(svc, Secrets.ANTHROPIC)
-        if (key == null) { appendLog("  ? Start the voice call or add a Claude API key in the KODOS app for open-ended commands."); return }
-        appendLog("  ☁ Claude is working…")
+        if (key == null) { appendLog("  ? Set up the CLI engines or add a Claude API key in the KODOS app for open-ended commands."); return }
+        appendLog("  ☁ Claude API is working…")
         val answer = try { ClaudeBrain(key, tools, { s -> scope.launch { appendLog(s) } }).run(goal) } catch (e: CancellationException) { throw e } catch (e: Exception) { "Claude error: ${e.message}" }
         appendLog("  ✓ $answer"); speak(answer)
+    }
+
+    /** Runs the task on Claude/Codex CLI in Termux (with fallback to the other CLI). Returns true if an engine produced an answer. */
+    private suspend fun cliRun(goal: String, pref: String, rawPrompt: Boolean = false): Boolean {
+        if (!TermuxBridge.ready(svc)) { appendLog("  ⚠ Termux bridge not ready (see KODOS app → CLI engines)."); return false }
+        if (!McpServer.running) { appendLog("  ⚠ MCP server is off — enable it in the KODOS app."); return false }
+        val prompt = if (rawPrompt) goal else PromptBuilder.build(store.read(SkillStore.INSTRUCTIONS) ?: "", store.index(), store.lessons(), goal)
+        val token = McpServer.token(svc)
+        for (eng in Engines.order(pref, goal)) {
+            appendLog("  🖥 ${if (eng == Engines.CODEX) "Codex" else "Claude"} CLI working…")
+            val out = TermuxBridge.run(svc, eng, prompt, token)
+            if (Engines.shouldFallBack(out.exit, out.text)) { appendLog("  ✗ $eng: ${out.text.lines().firstOrNull().orEmpty().take(140)}"); continue }
+            appendLog("  ✓ ${out.text}"); speak(out.text.take(600))
+            skillTools.verifyDirty()
+            return true
+        }
+        return false
+    }
+
+    /** Learn the app that is in front (the CLI explores it and writes a skill; the app then verifies it by replay). */
+    private fun learnCurrentApp() {
+        val pkg = KodosAccessibilityService.instance?.foregroundPackage().orEmpty()
+        if (pkg.isEmpty() || pkg == svc.packageName || pkg == "com.zui.launcher") { appendLog("🎓 Open the app you want me to learn first, then tap Learn app."); return }
+        val label = AppLauncher.labelFor(svc, pkg)
+        appendLog("🎓 Learning $label ($pkg)…")
+        agent.runCustom { cliRun(PromptBuilder.build(store.read(SkillStore.INSTRUCTIONS) ?: "", store.index(), store.lessons(), PromptBuilder.learn(label, pkg)), engine().let { if (it == Engines.API) Engines.AUTO else it }, rawPrompt = true) }
+    }
+
+    private fun showSkills() { appendLog("📚 Skills (✓ verified):\n" + store.index().trim() + "\nLessons: " + store.lessons().replace("\n", " ").take(200)) }
+
+    /** One spoken command: OpenAI transcription → same path as typed text. */
+    private fun speakCommand() {
+        if (CaptureService.active) { CaptureService.cancel(svc); appendLog("🎙 cancelled"); return }
+        val err = CaptureService.start(svc, { s -> appendLog(s) }) { text, info ->
+            if (text == null) appendLog("🎙 $info") else { appendLog("🎙 “$text”"); agent.run(text) }
+        }
+        if (err != null) appendLog("🎙 $err")
     }
 
     private fun params(w: Int, h: Int, focusable: Boolean) = WindowManager.LayoutParams(
@@ -82,7 +143,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         buildOrb(); buildPanel()
         setOrbHidden(svc.getSharedPreferences("kodos_ui", Context.MODE_PRIVATE).getBoolean("orb_hidden", false))
         ListenService.tools = tools; ListenService.log = { s -> appendLog(s) }; ListenService.onState = { updateStatus() }
-        McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools)
+        McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools, skillTools)
         updateStatus()
         appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
     }
@@ -187,6 +248,15 @@ class OverlayController(private val svc: KodosAccessibilityService) {
             addView(stopBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
         }
 
+        engineBtn = svc.button("") { cycleEngine() }.apply { contentDescription = "Choose the AI engine" }
+        val voiceRow = row(svc).apply {
+            addView(svc.button("🎙  Speak") { speakCommand() }.apply { contentDescription = "Speak one command; transcribed with OpenAI" }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
+            addView(engineBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
+        }
+        val learnRow = row(svc).apply {
+            addView(svc.button("🎓  Learn app") { learnCurrentApp() }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
+            addView(svc.button("📚  Skills") { showSkills() }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
+        }
         panel = LinearLayout(svc).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
             background = svc.shape(0xF2060C14.toInt(), K.ACCENT, 20, 1); elevation = dp(12).toFloat()
@@ -197,6 +267,8 @@ class OverlayController(private val svc: KodosAccessibilityService) {
             addView(confirmBox, lp().margins(svc, t = 8))
             addView(inputRow, lp().margins(svc, t = 12))
             addView(actions, lp().margins(svc, t = 8))
+            addView(voiceRow, lp().margins(svc, t = 8))
+            addView(learnRow, lp().margins(svc, t = 8))
         }
         panelLp = params(panelW, -2, false).apply { x = dp(16); y = dp(120); softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN }
         wm.addView(panel, panelLp)
@@ -257,6 +329,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         status.setTextColor(if (obs && !agent.running) K.ACCENT else color)
         (statusDot.background as GradientDrawable).setColor(color)
         privacyBtn.text = if (obs) "Pause" else "Resume"
+        engineBtn.text = "⚙  " + engineLabel(engine())
         val lis = ListenService.running
         micBtn.text = if (lis) "📞  End call" else "📞  Start voice call"; micBtn.applyKind(if (lis) "primary" else "ghost")
         if (lis && !agent.running) status.text = status.text.toString() + "  ·  📞 LIVE CALL"
@@ -320,9 +393,9 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     /** Start or end the live OpenAI Realtime voice call. */
     /** Emergency stop: local commands, Claude, and any tool work in the live call. The call itself stays connected. */
-    fun startMcp() { McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools) }
+    fun startMcp() { McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools, skillTools) }
 
-    private fun stopAll() { McpServer.cancelAll(); agent.stop(); ListenService.session?.cancelWork(); player?.release(); player = null; appendLog("■ everything stopped") }
+    private fun stopAll() { McpServer.cancelAll(); TermuxBridge.stop(svc); CaptureService.cancel(svc); agent.stop(); ListenService.session?.cancelWork(); player?.release(); player = null; appendLog("■ everything stopped") }
 
     private fun toggleListening() {
         val wasRunning = ListenService.running

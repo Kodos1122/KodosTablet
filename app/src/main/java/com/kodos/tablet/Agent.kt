@@ -40,6 +40,15 @@ class Agent(
         }
     }
 
+    /** Run an arbitrary suspending task under the same STOP / running-state control (used by Learn app). */
+    fun runCustom(block: suspend () -> Unit) {
+        if (running) { progress("Already running; press STOP first."); return }
+        onRunning(true)
+        job = scope.launch {
+            try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { progress("✖ error: ${e.message}") } finally { onRunning(false) }
+        }
+    }
+
     private suspend fun settle() = delay(1200)
 
     private suspend fun verify(expectPkg: String? = null, what: String): Boolean {

@@ -34,16 +34,19 @@ object McpServer {
 
     val running get() = server?.isClosed == false
 
-    fun start(c: Context, tools: ScreenTools) {
+    fun start(c: Context, tools: ScreenTools, skills: SkillTools) {
         if (running || !enabled(c)) return
         val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO); scope = sc
         val tok = token(c)
-        val proto = McpProtocol({ ScreenTools.mcpTools() }) { name, args ->
+        val proto = McpProtocol({ ScreenTools.mcpTools().also { a -> val k = SkillTools.mcpTools(); for (i in 0 until k.length()) a.put(k.get(i)) } }) { name, args ->
             onActivity?.invoke("MCP ▶ $name ${args.toString().take(80)}")
             if (name == "screenshot") {
                 val s = KodosAccessibilityService.instance
                 if (s == null) McpProtocol.McpResult("Error: accessibility service is not running.", isError = true)
                 else { val (jpg, msg) = s.screenshotJpeg(); if (jpg != null) McpProtocol.McpResult("Screenshot captured.", jpg) else McpProtocol.McpResult(msg, isError = true) }
+            } else if (name in skills.names) {
+                val t = skills.call(name, args)
+                McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Workflow failed"))
             } else {
                 val t = tools.call(name, args)
                 McpProtocol.McpResult(t, isError = t.startsWith("Error") || t.startsWith("Refused") || t.startsWith("Unknown"))

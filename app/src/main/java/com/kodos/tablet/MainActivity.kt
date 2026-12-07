@@ -41,7 +41,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("AI that sees and controls your screen  ·  v0.3.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("AI that sees and controls your screen  ·  v0.5.0", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- Voice call ----
@@ -106,6 +106,12 @@ class MainActivity : Activity() {
         // ---- CLI engines (local MCP server) ----
         val mcpInfo = label("", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }
         lateinit var mcpToggle: Button
+        val termuxInfo = label("", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }
+        fun termuxRender() {
+            termuxInfo.text = "Termux: " + (if (TermuxBridge.installed(this)) "installed" else "NOT installed") + " · run-command permission: " + (if (TermuxBridge.permitted(this)) "granted" else "not granted") +
+                "\nPick the engine (Direct API / Auto / Claude CLI / Codex CLI) in the orb panel. Setup: cli/termux-setup.sh in the repo."
+        }
+        termuxRefresh = ::termuxRender; termuxRender()
         fun mcpRender() {
             val on = McpServer.enabled(this)
             mcpToggle.text = if (on) "Disable MCP server" else "Enable MCP server"
@@ -115,10 +121,12 @@ class MainActivity : Activity() {
         val mcpCard = card().apply {
             addView(caption("CLI engines (MCP)"))
             addView(mcpInfo, lp().margins(this@MainActivity, t = 8))
+            addView(termuxInfo, lp().margins(this@MainActivity, t = 8))
+            addView(button("Allow Termux commands") { requestPermissions(arrayOf(TermuxBridge.PERM), 2) }, lp().margins(this@MainActivity, t = 8))
             addView(mcpToggle, lp().margins(this@MainActivity, t = 12))
             addView(button("New token") { McpServer.rotateToken(this@MainActivity); McpServer.stop(); KodosAccessibilityService.instance?.overlayController()?.startMcp(); mcpRender() }, lp().margins(this@MainActivity, t = 8))
         }
-        mcpRender()
+        mcpRender(); termuxRender()
 
         // ---- System status ----
         a11y = statusRow("Accessibility", "Enable") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -189,7 +197,9 @@ class MainActivity : Activity() {
         r.action.visibility = if (showAction && !ok) View.VISIBLE else View.GONE
     }
 
+    private var termuxRefresh: (() -> Unit)? = null
     private fun render() {
+        termuxRefresh?.invoke()
         val on = KodosAccessibilityService.instance != null
         val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         set(a11y, on, if (on) "Active — orb is running" else "Off — tap Enable, then turn on KODOS", true)
