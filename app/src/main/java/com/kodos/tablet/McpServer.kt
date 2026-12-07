@@ -18,7 +18,9 @@ object McpServer {
     const val PORT = 8765
     private const val PREFS = "kodos_mcp"
     private var server: ServerSocket? = null
-    private var scope: CoroutineScope? = null
+    private var scope: CoroutineScope? = null      // accept loop only
+    private var conns: CoroutineScope? = null      // one child per connection; STOP cancels these, never the accept loop
+    private var acceptJob: Job? = null
     @Volatile var onActivity: ((String) -> Unit)? = null
 
     fun enabled(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
@@ -32,11 +34,13 @@ object McpServer {
     }
     fun rotateToken(c: Context): String { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("token").apply(); return token(c) }
 
-    val running get() = server?.isClosed == false
+    val running get() = server?.isClosed == false && acceptJob?.isActive == true
 
     fun start(c: Context, tools: ScreenTools, skills: SkillTools) {
         if (running || !enabled(c)) return
+        if (server != null) stop() // a half-dead server (listening but not accepting) is replaced
         val sc = CoroutineScope(SupervisorJob() + Dispatchers.IO); scope = sc
+        val cs = CoroutineScope(SupervisorJob() + Dispatchers.IO); conns = cs
         val tok = token(c)
         val proto = McpProtocol({ ScreenTools.mcpTools().also { a -> val k = SkillTools.mcpTools(); for (i in 0 until k.length()) a.put(k.get(i)) } }) { name, args ->
             onActivity?.invoke("MCP ▶ $name ${args.toString().take(80)}")
@@ -54,14 +58,14 @@ object McpServer {
         }
         val ss = try { ServerSocket(PORT, 8, InetAddress.getByName("127.0.0.1")) } catch (e: Exception) { onActivity?.invoke("MCP server failed to start: ${e.message}"); return }
         server = ss
-        sc.launch { while (isActive && !ss.isClosed) { val s = try { ss.accept() } catch (_: Exception) { break }; launch { serve(s, tok, proto) } } }
+        acceptJob = sc.launch { while (isActive && !ss.isClosed) { val s = try { ss.accept() } catch (_: Exception) { if (ss.isClosed) break else continue }; cs.launch { serve(s, tok, proto) } } }
         onActivity?.invoke("MCP server listening on 127.0.0.1:$PORT")
     }
 
-    fun stop() { try { server?.close() } catch (_: Exception) {}; server = null; scope?.cancel(); scope = null }
+    fun stop() { try { server?.close() } catch (_: Exception) {}; server = null; scope?.cancel(); scope = null; conns?.cancel(); conns = null; acceptJob = null }
 
     /** Emergency stop: cancel in-flight tool calls but keep the server up. */
-    fun cancelAll() { scope?.coroutineContext?.get(Job)?.children?.forEach { if (it.isActive) it.cancel() }; onActivity?.invoke("MCP ■ in-flight calls cancelled") }
+    fun cancelAll() { conns?.coroutineContext?.get(Job)?.children?.forEach { if (it.isActive) it.cancel() }; onActivity?.invoke("MCP ■ in-flight calls cancelled") }
 
     private suspend fun serve(sock: Socket, token: String, proto: McpProtocol) = withContext(Dispatchers.IO) {
         sock.use {

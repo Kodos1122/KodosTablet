@@ -90,6 +90,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     /** Runs the task on Claude/Codex CLI in Termux (with fallback to the other CLI). Returns true if an engine produced an answer. */
     private suspend fun cliRun(goal: String, pref: String, rawPrompt: Boolean = false): Boolean {
         if (!TermuxBridge.ready(svc)) { appendLog("  ⚠ Termux bridge not ready (see KODOS app → CLI engines)."); return false }
+        if (!McpServer.running) startMcp() // self-heal if it died
         if (!McpServer.running) { appendLog("  ⚠ MCP server is off — enable it in the KODOS app."); return false }
         val prompt = if (rawPrompt) goal else PromptBuilder.build(store.read(SkillStore.INSTRUCTIONS) ?: "", store.index(), store.lessons(), goal)
         val token = McpServer.token(svc)
