@@ -42,3 +42,8 @@ Legend: DONE = observed working · BUILT = compiled, not yet run on device · BL
 - Voice out: replies play from Core `/api/voice/speak` (KODOS voice). Android TTS is only a fallback when signed out / Core unreachable.
 - Brain: "Use Claude" button sets `provider=claude` via Core `PUT /api/assistant/settings`; status read back from the server. Claude only answers if ANTHROPIC_API_KEY is configured on the server (Core reports a visible fallback otherwise).
 - Built and unit-tested only; not run on a device. Voice round-trip, Claude switch and TTS playback unverified.
+
+## v0.1.3 — always-listening
+- Hold-to-talk replaced by an ON/OFF Listening switch (panel + app screen). Microphone foreground service with energy-based voice detection; each utterance (WAV, 16 kHz) goes to Core `/api/voice/transcribe`; reply spoken via Core `/api/voice/speak` (the KODOS voice from account settings).
+- Mic is paused while KODOS speaks (no self-transcription). Persistent notification + LISTENING status while open.
+- Android may refuse to start the mic service from the overlay in the background; then the panel says to switch it on from the app screen. UNVERIFIED on device: VAD thresholds, background mic behaviour, transcription accuracy, false triggers from room noise (sensitive actions still need on-screen confirmation).

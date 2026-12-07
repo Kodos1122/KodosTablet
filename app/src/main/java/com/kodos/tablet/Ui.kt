@@ -73,13 +73,7 @@ fun Context.card(): LinearLayout = LinearLayout(this).apply {
 fun Context.button(text: String, kind: String = "ghost", onClick: () -> Unit) = Button(this).apply {
     this.text = text; isAllCaps = false; setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); typeface = K.SANS_MED
     minHeight = dp(K.TOUCH); minimumHeight = dp(K.TOUCH); stateListAnimator = null; elevation = 0f
-    val base: GradientDrawable; val fg: Int
-    when (kind) {
-        "primary" -> { base = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8CF0FF.toInt(), K.ACCENT_2)).apply { cornerRadius = dp(10).toFloat() }; fg = K.ON_ACCENT }
-        "danger" -> { base = shape(0x22FF7A90, K.DANGER, 10); fg = K.DANGER }
-        else -> { base = shape(0x1461E8FF, K.LINE_STRONG, 10); fg = K.ACCENT }
-    }
-    setTextColor(fg); background = ripple(base)
+    applyKind(kind)
     setPadding(dp(16), 0, dp(16), 0)
     setOnClickListener { onClick() }
 }
@@ -108,3 +102,13 @@ fun LinearLayout.LayoutParams.margins(ctx: Context, l: Int = 0, t: Int = 0, r: I
 }
 
 fun row(ctx: Context) = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+fun Button.applyKind(kind: String) {
+    val base: GradientDrawable; val fg: Int
+    when (kind) {
+        "primary" -> { base = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8CF0FF.toInt(), K.ACCENT_2)).apply { cornerRadius = context.dp(10).toFloat() }; fg = K.ON_ACCENT }
+        "danger" -> { base = context.shape(0x22FF7A90, K.DANGER, 10); fg = K.DANGER }
+        else -> { base = context.shape(0x1461E8FF, K.LINE_STRONG, 10); fg = K.ACCENT }
+    }
+    setTextColor(fg); background = RippleDrawable(ColorStateList.valueOf(K.ACCENT_DIM), base, null)
+}

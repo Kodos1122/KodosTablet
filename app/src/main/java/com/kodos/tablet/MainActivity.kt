@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var coreRow: StatusRow
     private lateinit var coreMsg: TextView
     private lateinit var brainMsg: TextView
+    private lateinit var listenBtn: android.widget.Button
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -42,12 +43,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(CoreView(context), LinearLayout.LayoutParams(dp(168), dp(168)))
             addView(label("KODOS", 26f, K.TEXT).apply { letterSpacing = 0.3f; typeface = K.SANS_MED }, lp(w = -2).margins(this@MainActivity, t = 8))
-            addView(caption("Your personal intelligence  ·  Tablet v0.1.2", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
+            addView(caption("Your personal intelligence  ·  Tablet v0.1.3", K.ACCENT), lp(w = -2).margins(this@MainActivity, t = 8))
         }
 
         // ---- System status card ----
         a11y = statusRow("Accessibility", "Enable") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        mic = statusRow("Microphone", "Grant") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
+        mic = statusRow("Microphone", "Grant") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1) }
         coreRow = statusRow("KODOS Core", "Check") { checkCore() }
         val statusCard = card().apply {
             addView(caption("System"))
@@ -94,6 +95,12 @@ class MainActivity : Activity() {
                 addView(button("Use OpenAI") { brain("openai") }, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
             }, lp().margins(this@MainActivity, t = 12))
             addView(brainMsg, lp().margins(this@MainActivity, t = 12))
+            addView(caption("Voice"), lp().margins(this@MainActivity, t = 20))
+            addView(label("Always-listening: KODOS hears you hands-free, transcribes with KODOS AI and answers in your KODOS voice. The mic is open only while this is ON.", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }, lp().margins(this@MainActivity, t = 8))
+            listenBtn = button("🎙  Listening OFF") {
+                val err = ListenService.toggle(this@MainActivity); if (err != null) brainMsg.text = err; render()
+            }
+            addView(listenBtn, lp().margins(this@MainActivity, t = 12))
         }
 
         // ---- Guide / privacy ----
@@ -167,12 +174,14 @@ class MainActivity : Activity() {
         set(coreRow, core.signedIn, true, if (core.signedIn) "Signed in as ${core.email}" else "Not signed in — local commands only")
         a11y.action.visibility = if (on) View.INVISIBLE else View.VISIBLE
         mic.action.visibility = if (micOk) View.INVISIBLE else View.VISIBLE
+        listenBtn.text = if (ListenService.running) "🎙  Listening ON — tap to turn off" else "🎙  Listening OFF — tap to turn on"
+        listenBtn.applyKind(if (ListenService.running) "primary" else "ghost")
         coreMsg.text = coreNote.ifEmpty { "Needs Tailscale connected on this tablet." }
     }
 
     private fun checkCore() { coreNote = "Checking…"; render(); scope.launch { coreNote = "Server: " + core.health(); render() } }
 
-    override fun onResume() { super.onResume(); render() }
+    override fun onResume() { super.onResume(); ListenService.onState = { render() }; render() }
     override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) { super.onRequestPermissionsResult(c, p, r); render() }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 }

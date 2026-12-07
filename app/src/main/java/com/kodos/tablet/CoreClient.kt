@@ -89,10 +89,10 @@ class CoreClient(ctx: Context) {
     }
 
     /** AI speech-to-text (Core /api/voice/transcribe). Audio must be audio/mp4 and under 1.5 MB. */
-    suspend fun transcribe(audio: File): String = withContext(Dispatchers.IO) {
+    suspend fun transcribe(audio: File, mime: String = "audio/wav"): String = withContext(Dispatchers.IO) {
         fun call(): HttpURLConnection = (URL(BASE + "/api/voice/transcribe").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; connectTimeout = 8000; readTimeout = 40000; doOutput = true
-            setRequestProperty("Content-Type", "audio/mp4"); setRequestProperty("Cookie", cookieHeader()); setRequestProperty("X-Kodos-Request", "1")
+            setRequestProperty("Content-Type", mime); setRequestProperty("Cookie", cookieHeader()); setRequestProperty("X-Kodos-Request", "1")
             outputStream.use { it.write(audio.readBytes()) }
         }
         var c = call()

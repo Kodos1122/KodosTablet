@@ -10,7 +10,6 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import java.io.File
 import android.speech.tts.TextToSpeech
 import android.text.InputType
@@ -41,6 +40,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     private lateinit var confirmBox: LinearLayout
     private lateinit var confirmText: TextView
     private lateinit var stopBtn: Button
+    private lateinit var micBtn: Button
     private lateinit var privacyBtn: Button
     private lateinit var orbLp: WindowManager.LayoutParams
     private lateinit var panelLp: WindowManager.LayoutParams
@@ -69,7 +69,9 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     fun show() {
         tts = TextToSpeech(svc) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
-        buildOrb(); buildPanel(); updateStatus()
+        buildOrb(); buildPanel()
+        ListenService.onSegment = ::onUtterance; ListenService.onState = { updateStatus() }
+        updateStatus()
         appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
     }
 
@@ -163,16 +165,8 @@ class OverlayController(private val svc: KodosAccessibilityService) {
             addView(run, LinearLayout.LayoutParams(dp(88), dp(K.TOUCH + 8)))
         }
 
-        val mic = svc.button("🎤  Hold to talk (AI)") {}.apply {
-            contentDescription = "Hold to talk"
-            setOnTouchListener { v, e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> startListening()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { stopListening(); v.performClick() }
-                }
-                true
-            }
-        }
+        micBtn = svc.button("🎙  Listening OFF") { toggleListening() }.apply { contentDescription = "Switch always-listening on or off" }
+        val mic = micBtn
         stopBtn = svc.button("■  STOP", "danger") { agent.stop() }
         val actions = row(svc).apply {
             addView(mic, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
@@ -195,7 +189,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     fun hide() {
-        pulse?.cancel(); scope.cancel(); tts?.shutdown(); player?.release(); runCatching { recorder?.release() }
+        ListenService.onSegment = null; ListenService.onState = null; pulse?.cancel(); scope.cancel(); tts?.shutdown(); player?.release()
         runCatching { wm.removeView(orb) }; runCatching { wm.removeView(panel) }
     }
 
@@ -229,6 +223,9 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         status.setTextColor(if (obs && !agent.running) K.ACCENT else color)
         (statusDot.background as GradientDrawable).setColor(color)
         privacyBtn.text = if (obs) "Pause" else "Resume"
+        val lis = ListenService.running
+        micBtn.text = if (lis) "🎙  Listening ON" else "🎙  Listening OFF"; micBtn.applyKind(if (lis) "primary" else "ghost")
+        if (lis && !agent.running) status.text = status.text.toString() + "  ·  🎙 LISTENING"
         val ring = if (agent.running) K.DANGER else if (obs) K.ACCENT else K.WARN
         orb.background = orbDrawable(ring); orb.setTextColor(ring)
         outlineColors(ring)
@@ -255,20 +252,22 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     /** AI voice from KODOS Core; Android's built-in voice only if not signed in or Core is unreachable. */
     private fun speak(s: String) {
         player?.release(); player = null
-        if (!core.signedIn) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); return }
+        ListenService.paused = true   // never transcribe KODOS's own voice
+        fun resume(afterMs: Long) { scope.launch { delay(afterMs); ListenService.paused = false } }
+        if (!core.signedIn) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); resume(s.length * 70L + 800); return }
         scope.launch {
             val f = core.speak(s, svc.cacheDir)
-            if (f == null) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); return@launch }
+            if (f == null) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); resume(s.length * 70L + 800); return@launch }
             player = MediaPlayer().apply {
-                setDataSource(f.absolutePath); setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null }
-                setOnErrorListener { mp, _, _ -> mp.release(); f.delete(); true }; prepareAsync(); setOnPreparedListener { it.start() }
+                setDataSource(f.absolutePath)
+                setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null; resume(600) }
+                setOnErrorListener { mp, _, _ -> mp.release(); f.delete(); resume(300); true }
+                setOnPreparedListener { it.start() }; prepareAsync()
             }
         }
     }
     private var player: MediaPlayer? = null
-    private var recorder: MediaRecorder? = null
-    private var recFile: File? = null
-    private var recStart = 0L
+
 
     private suspend fun askConfirm(msg: String): Boolean {
         val d = CompletableDeferred<Boolean>(); confirmation = d
@@ -280,34 +279,20 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private fun resolveConfirm(v: Boolean) { confirmation?.complete(v) }
 
-    /** Push-to-talk: record AAC audio, send to KODOS Core AI transcription, run the text as a command. */
-    private fun startListening() {
-        if (svc.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            appendLog("Microphone permission missing — open the KODOS app and tap Grant."); return
-        }
-        if (!core.signedIn) { appendLog("Sign in to KODOS Core in the app to use AI voice."); return }
-        player?.release(); player = null
-        val f = File.createTempFile("rec", ".m4a", svc.cacheDir)
-        try {
-            recorder = MediaRecorder(svc).apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC); setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC); setAudioSamplingRate(16000); setAudioEncodingBitRate(48000)
-                setMaxDuration(60000); setOutputFile(f.absolutePath); prepare(); start()
-            }
-            recFile = f; recStart = System.currentTimeMillis(); appendLog("🎤 listening…")
-        } catch (e: Exception) { appendLog("🎤 cannot record: ${e.message}"); recorder = null; f.delete() }
+    /** Always-listening switch: a mic foreground service detects utterances; Core AI transcribes them. */
+    private fun toggleListening() {
+        val err = ListenService.toggle(svc)
+        if (err != null) appendLog("🎙 $err") else appendLog(if (ListenService.running) "🎙 listening stopped" else "🎙 listening… just speak")
+        updateStatus()
     }
 
-    private fun stopListening() {
-        val r = recorder ?: return; val f = recFile ?: return; recorder = null
-        val ms = System.currentTimeMillis() - recStart
-        runCatching { r.stop() }; r.release()
-        if (ms < 500) { appendLog("🎤 (too short — hold the button while speaking)"); f.delete(); return }
-        appendLog("🎤 transcribing with KODOS AI…")
+    private fun onUtterance(f: File) {
+        if (!core.signedIn) { f.delete(); return }
         scope.launch {
             try {
-                val t = core.transcribe(f)
-                if (t.isBlank()) appendLog("🎤 (nothing heard)") else { appendLog("🎤 \"$t\""); agent.run(t) }
+                val t = core.transcribe(f, "audio/wav")
+                val noise = t.length < 3 || t.lowercase().trim('.', '!', ' ') in setOf("thank you", "thanks for watching", "you", "bye")
+                if (!noise) { appendLog("🎤 \"$t\""); agent.run(t) }
             } catch (e: Exception) { appendLog("🎤 transcription failed: ${e.message}") } finally { f.delete() }
         }
     }
