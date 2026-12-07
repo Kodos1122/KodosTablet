@@ -47,3 +47,8 @@ Legend: DONE = observed working · BUILT = compiled, not yet run on device · BL
 - Hold-to-talk replaced by an ON/OFF Listening switch (panel + app screen). Microphone foreground service with energy-based voice detection; each utterance (WAV, 16 kHz) goes to Core `/api/voice/transcribe`; reply spoken via Core `/api/voice/speak` (the KODOS voice from account settings).
 - Mic is paused while KODOS speaks (no self-transcription). Persistent notification + LISTENING status while open.
 - Android may refuse to start the mic service from the overlay in the background; then the panel says to switch it on from the app screen. UNVERIFIED on device: VAD thresholds, background mic behaviour, transcription accuracy, false triggers from room noise (sensitive actions still need on-screen confirmation).
+
+## v0.2.0 — direct AI (KODOS Core removed from the app)
+- Removed the KODOS Core client. Added: encrypted API-key storage (Keystore AES-GCM), OpenAI Realtime voice call (WebSocket, 24 kHz PCM, semantic VAD, interruption, echo cancel), shared ScreenTools (observe/tap/tap_at/type/scroll/back/home/open_app/open_url/email draft/wait; results include fresh screen state), Claude tool-use loop (claude-sonnet-5-5), emergency stop covering call tool work.
+- Realtime event shapes taken from kodosspace's working voice client (session.update, response.done function_call items). Built and unit-tested only. UNVERIFIED on device: call connection, audio quality/echo, tool round-trips, Claude model id acceptance, background mic start.
+- Limitation: ChatGPT/Claude consumer subscriptions have no third-party login; API keys are required.

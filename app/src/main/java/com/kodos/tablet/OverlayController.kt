@@ -47,10 +47,21 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     private var pulse: ObjectAnimator? = null
     private var panelOpen = false
     private var confirmation: CompletableDeferred<Boolean>? = null
-    private var tts: TextToSpeech? = null
-    
-    val core = CoreClient(svc)
-    val agent = Agent(svc, scope, ::appendLog, ::speak, ::askConfirm, ::onRunning, core)
+    private var player: MediaPlayer? = null
+
+    private val tools = ScreenTools({ KodosAccessibilityService.instance }, ::askConfirm, { s -> scope.launch { appendLog(s) } })
+    private var claudeJob: Job? = null
+    val agent = Agent(svc, scope, ::appendLog, ::speak, ::askConfirm, ::onRunning, ::aiFallback)
+
+    /** Anything the local parser doesn't know goes to the live call if one is open, else to Claude. */
+    private suspend fun aiFallback(goal: String) {
+        ListenService.session?.takeIf { it.connected }?.let { it.sendText(goal); appendLog("  → sent to the live call"); return }
+        val key = Secrets.get(svc, Secrets.ANTHROPIC)
+        if (key == null) { appendLog("  ? Start the voice call or add a Claude API key in the KODOS app for open-ended commands."); return }
+        appendLog("  ☁ Claude is working…")
+        val answer = try { ClaudeBrain(key, tools, { s -> scope.launch { appendLog(s) } }).run(goal) } catch (e: CancellationException) { throw e } catch (e: Exception) { "Claude error: ${e.message}" }
+        appendLog("  ✓ $answer"); speak(answer)
+    }
 
     private fun params(w: Int, h: Int, focusable: Boolean) = WindowManager.LayoutParams(
         w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -68,9 +79,8 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     fun show() {
-        tts = TextToSpeech(svc) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
         buildOrb(); buildPanel()
-        ListenService.onSegment = ::onUtterance; ListenService.onState = { updateStatus() }
+        ListenService.tools = tools; ListenService.log = { s -> appendLog(s) }; ListenService.onState = { updateStatus() }
         updateStatus()
         appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
     }
@@ -94,7 +104,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
                 }
                 MotionEvent.ACTION_UP -> if (!moved) {
                     v.performClick()
-                    if (System.currentTimeMillis() - downAt > 700 || agent.running) agent.stop() else togglePanel()
+                    if (System.currentTimeMillis() - downAt > 700 || agent.running) stopAll() else togglePanel()
                 } else snapToEdge()
             }
             true
@@ -165,9 +175,9 @@ class OverlayController(private val svc: KodosAccessibilityService) {
             addView(run, LinearLayout.LayoutParams(dp(88), dp(K.TOUCH + 8)))
         }
 
-        micBtn = svc.button("🎙  Listening OFF") { toggleListening() }.apply { contentDescription = "Switch always-listening on or off" }
+        micBtn = svc.button("📞  Start voice call") { toggleListening() }.apply { contentDescription = "Start or end the live AI voice call" }
         val mic = micBtn
-        stopBtn = svc.button("■  STOP", "danger") { agent.stop() }
+        stopBtn = svc.button("■  STOP", "danger") { stopAll() }
         val actions = row(svc).apply {
             addView(mic, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f).apply { rightMargin = dp(8) })
             addView(stopBtn, LinearLayout.LayoutParams(0, dp(K.TOUCH), 1f))
@@ -189,7 +199,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     fun hide() {
-        ListenService.onSegment = null; ListenService.onState = null; pulse?.cancel(); scope.cancel(); tts?.shutdown(); player?.release()
+        ListenService.onState = null; ListenService.tools = null; pulse?.cancel(); scope.cancel(); player?.release()
         runCatching { wm.removeView(orb) }; runCatching { wm.removeView(panel) }
     }
 
@@ -224,8 +234,8 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         (statusDot.background as GradientDrawable).setColor(color)
         privacyBtn.text = if (obs) "Pause" else "Resume"
         val lis = ListenService.running
-        micBtn.text = if (lis) "🎙  Listening ON" else "🎙  Listening OFF"; micBtn.applyKind(if (lis) "primary" else "ghost")
-        if (lis && !agent.running) status.text = status.text.toString() + "  ·  🎙 LISTENING"
+        micBtn.text = if (lis) "📞  End call" else "📞  Start voice call"; micBtn.applyKind(if (lis) "primary" else "ghost")
+        if (lis && !agent.running) status.text = status.text.toString() + "  ·  📞 LIVE CALL"
         val ring = if (agent.running) K.DANGER else if (obs) K.ACCENT else K.WARN
         orb.background = orbDrawable(ring); orb.setTextColor(ring)
         outlineColors(ring)
@@ -249,25 +259,30 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         if (log.text.length > 6000) log.text = log.text.takeLast(4000)
     }
 
-    /** AI voice from KODOS Core; Android's built-in voice only if not signed in or Core is unreachable. */
-    private fun speak(s: String) {
-        player?.release(); player = null
-        ListenService.paused = true   // never transcribe KODOS's own voice
-        fun resume(afterMs: Long) { scope.launch { delay(afterMs); ListenService.paused = false } }
-        if (!core.signedIn) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); resume(s.length * 70L + 800); return }
+    /** Spoken replies for typed/local commands via OpenAI speech. During a live call the model speaks for itself. */
+    private fun speak(text: String) {
+        if (ListenService.running) return
+        val key = Secrets.get(svc, Secrets.OPENAI) ?: return
         scope.launch {
-            val f = core.speak(s, svc.cacheDir)
-            if (f == null) { tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "kodos"); resume(s.length * 70L + 800); return@launch }
+            val f = withContext(Dispatchers.IO) {
+                try {
+                    val c = (java.net.URL("https://api.openai.com/v1/audio/speech").openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 30000
+                        setRequestProperty("Authorization", "Bearer $key"); setRequestProperty("Content-Type", "application/json")
+                        outputStream.use { it.write(org.json.JSONObject().put("model", "gpt-4o-mini-tts").put("voice", "marin").put("input", text.take(600)).put("response_format", "mp3").toString().toByteArray()) }
+                    }
+                    if (c.responseCode != 200) null else File.createTempFile("say", ".mp3", svc.cacheDir).also { f -> c.inputStream.use { i -> f.outputStream().use { o -> i.copyTo(o) } } }
+                } catch (_: Exception) { null }
+            } ?: return@launch
+            player?.release()
             player = MediaPlayer().apply {
                 setDataSource(f.absolutePath)
-                setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null; resume(600) }
-                setOnErrorListener { mp, _, _ -> mp.release(); f.delete(); resume(300); true }
+                setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null }
+                setOnErrorListener { mp, _, _ -> mp.release(); f.delete(); true }
                 setOnPreparedListener { it.start() }; prepareAsync()
             }
         }
     }
-    private var player: MediaPlayer? = null
-
 
     private suspend fun askConfirm(msg: String): Boolean {
         val d = CompletableDeferred<Boolean>(); confirmation = d
@@ -279,22 +294,15 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     private fun resolveConfirm(v: Boolean) { confirmation?.complete(v) }
 
-    /** Always-listening switch: a mic foreground service detects utterances; Core AI transcribes them. */
-    private fun toggleListening() {
-        val err = ListenService.toggle(svc)
-        if (err != null) appendLog("🎙 $err") else appendLog(if (ListenService.running) "🎙 listening stopped" else "🎙 listening… just speak")
-        updateStatus()
-    }
+    /** Start or end the live OpenAI Realtime voice call. */
+    /** Emergency stop: local commands, Claude, and any tool work in the live call. The call itself stays connected. */
+    private fun stopAll() { agent.stop(); ListenService.session?.cancelWork(); player?.release(); player = null; appendLog("■ everything stopped") }
 
-    private fun onUtterance(f: File) {
-        if (!core.signedIn) { f.delete(); return }
-        scope.launch {
-            try {
-                val t = core.transcribe(f, "audio/wav")
-                val noise = t.length < 3 || t.lowercase().trim('.', '!', ' ') in setOf("thank you", "thanks for watching", "you", "bye")
-                if (!noise) { appendLog("🎤 \"$t\""); agent.run(t) }
-            } catch (e: Exception) { appendLog("🎤 transcription failed: ${e.message}") } finally { f.delete() }
-        }
+    private fun toggleListening() {
+        val wasRunning = ListenService.running
+        val err = ListenService.toggle(svc)
+        if (err != null) appendLog("📞 $err") else if (!wasRunning) appendLog("📞 connecting…")
+        updateStatus()
     }
 
     private companion object { const val ViewGroup_WRAP = android.view.ViewGroup.LayoutParams.WRAP_CONTENT }

@@ -107,6 +107,23 @@ class KodosAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Compact element list for AI models: label, flags and tap coordinates. */
+    fun outline(max: Int = 60): String {
+        if (!observing) return "Screen observation is paused by the user."
+        val s = snapshot() ?: return "No app window is visible."
+        if (s.redacted == -1) return "${s.pkg} is a protected app; KODOS will not read or control it."
+        val m = resources.displayMetrics
+        val sb = StringBuilder("App: ${AppLauncher.labelFor(this, s.pkg)} (${s.pkg}). Screen ${m.widthPixels}x${m.heightPixels}. Elements:\n")
+        s.items.filter { it.label.isNotBlank() || it.clickable || it.editable }.take(max).forEach {
+            val name = if (it.label.isBlank()) "(unlabeled ${it.kind})" else it.label.replace('\n', ' ').take(70)
+            sb.append("- ").append(name)
+            if (it.clickable) sb.append(" [tappable]"); if (it.editable) sb.append(" [text field]")
+            sb.append(" @(").append(it.bounds.centerX()).append(',').append(it.bounds.centerY()).append(")\n")
+        }
+        if (s.redacted > 0) sb.append("(${s.redacted} password field(s) hidden)\n")
+        return sb.toString()
+    }
+
     // ---------- acting ----------
 
     private fun findNode(label: String): AccessibilityNodeInfo? {
