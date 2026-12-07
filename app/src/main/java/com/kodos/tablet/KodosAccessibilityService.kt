@@ -222,5 +222,24 @@ class KodosAccessibilityService : AccessibilityService() {
         })
     }
 
+    /** Screenshot as a downscaled JPEG (for MCP image content). Returns bytes or an error string. */
+    suspend fun screenshotJpeg(maxEdge: Int = 1024): Pair<ByteArray?, String> = suspendCancellableCoroutine { cont ->
+        val pkg = foregroundPackage()
+        if (!observing || isBlocked(pkg)) { cont.resume(null to "Screenshot refused (privacy mode or protected app)."); return@suspendCancellableCoroutine }
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(r: ScreenshotResult) {
+                try {
+                    val hw = Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)!!
+                    val sw = hw.copy(Bitmap.Config.ARGB_8888, false); r.hardwareBuffer.close()
+                    val k = maxEdge.toFloat() / maxOf(sw.width, sw.height)
+                    val bmp = if (k < 1f) Bitmap.createScaledBitmap(sw, (sw.width * k).toInt(), (sw.height * k).toInt(), true) else sw
+                    val out = java.io.ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                    if (cont.isActive) cont.resume(out.toByteArray() to "ok")
+                } catch (e: Exception) { if (cont.isActive) cont.resume(null to "Screenshot failed: ${e.message}") }
+            }
+            override fun onFailure(code: Int) { if (cont.isActive) cont.resume(null to "Screenshot unavailable (code $code; protected screens are refused by Android).") }
+        })
+    }
+
     fun launch(intent: Intent) { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(intent) }
 }

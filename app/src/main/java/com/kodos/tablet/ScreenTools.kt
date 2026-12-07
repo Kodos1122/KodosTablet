@@ -31,6 +31,7 @@ class ScreenTools(
             Def("go_home", "Go to the Android home screen.", emptyMap(), emptyList()),
             Def("open_url", "Open an https web page in Chrome.", mapOf("url" to ("string" to "https URL")), listOf("url")),
             Def("compose_email_draft", "Open Gmail with a populated DRAFT. Never sends.", mapOf("to" to ("string" to "Recipient email"), "subject" to ("string" to "Subject"), "body" to ("string" to "Body text")), listOf("subject", "body")),
+            Def("screenshot", "Capture the screen as an image (MCP clients receive it as image content). Refused on protected screens.", emptyMap(), emptyList()),
             Def("wait", "Wait for the screen to settle.", mapOf("seconds" to ("number" to "1 to 5")), emptyList()),
         )
 
@@ -40,6 +41,9 @@ class ScreenTools(
 
         /** OpenAI Realtime function tools. */
         fun openAiTools() = JSONArray().also { a -> DEFS.forEach { d -> a.put(JSONObject().put("type", "function").put("name", d.name).put("description", d.desc).put("parameters", schema(d))) } }
+
+        /** MCP tools/list entries. */
+        fun mcpTools() = JSONArray().also { a -> DEFS.forEach { d -> a.put(JSONObject().put("name", d.name).put("description", d.desc).put("inputSchema", schema(d))) } }
 
         /** Anthropic Messages tools. */
         fun anthropicTools() = JSONArray().also { a -> DEFS.forEach { d -> a.put(JSONObject().put("name", d.name).put("description", d.desc).put("input_schema", schema(d))) } }
@@ -86,6 +90,7 @@ class ScreenTools(
                 if (i.resolveActivity(s.packageManager) == null) i.setPackage(null)
                 s.launch(i); delay(2000); "Draft opened in Gmail (not sent)."
             }
+            "screenshot" -> return s.screenshot()
             "wait" -> { delay((a.optDouble("seconds", 1.0).coerceIn(0.5, 5.0) * 1000).toLong()); "Waited." }
             else -> return "Unknown tool '$name'."
         }

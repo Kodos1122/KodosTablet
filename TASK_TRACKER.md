@@ -89,3 +89,13 @@ Legend: DONE = observed here · BUILT = compiled/tested but not run against a ta
 ### Firewall (found while testing remote access)
 - ROOT CAUSE: Windows had created two explicit **Block** inbound rules for Sunshine (Private profile) after its first-run prompt was dismissed. Tailscale's network is Private, so remote connections were dropped. Block rules override allows.
 - FIX BUILT: `KodosConnectHost.exe --fix-firewall` (also tray menu and offered at install) deletes those blocks and adds program-scoped allow rules limited to LocalSubnet + Tailscale (100.64.0.0/10); web admin port stays closed. Requires one UAC approval (policy = prompt on secure desktop; not bypassed).
+
+## v0.4.0 — CLI runtime & MCP (status as of 2026-12-07)
+Tablet was NOT connected via ADB during this work; nothing below was run on the device.
+### 02 Android MCP server
+- DONE (code, unit-tested 7/7, APK builds): `McpServer`/`McpProtocol` — JSON-RPC over HTTP POST on 127.0.0.1:8765; tools = existing ScreenTools + `screenshot` (JPEG image content).
+- DONE security design: loopback-only bind, mandatory random bearer token (rotatable), browser-Origin requests rejected, OFF by default (toggle in app "CLI engines" card), same blocked-app / sensitive-tap confirmation / privacy-pause guards as voice+Claude, orb long-press STOP cancels in-flight MCP calls.
+- NOT VERIFIED on device: server start, auth, any real tool call, screenshot capture, Termux→app loopback reachability.
+### 01 Local runtime — NOT DONE. `cli/termux-setup.sh` is written but UNRUN. Unknowns (must be tested, not assumed): Termux install, Node on arm64, whether `@anthropic-ai/claude-code` and `@openai/codex` install/run on Android (native deps), subscription login flow in a headless/mobile browser. No startup/latency/RAM numbers exist.
+### 03 Agents & skills — DONE (files only): cli/INSTRUCTIONS.md, AGENTS.md, CLAUDE.md, agents/learner.md, agents/operator.md, orchestrate.mjs (syntax-checked, never run), skills/learned/ (empty). Orchestrator engine choice is a simple heuristic; the skill runner executes verified workflows with no LLM calls.
+### 04 YouTube learning test, 05 UI engine selector / live activity / Learn button, 06 physical tests — NOT DONE. (MCP calls are logged to the orb panel log; no engine selector yet.)

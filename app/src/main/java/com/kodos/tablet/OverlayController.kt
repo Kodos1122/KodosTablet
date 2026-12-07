@@ -82,6 +82,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
         buildOrb(); buildPanel()
         setOrbHidden(svc.getSharedPreferences("kodos_ui", Context.MODE_PRIVATE).getBoolean("orb_hidden", false))
         ListenService.tools = tools; ListenService.log = { s -> appendLog(s) }; ListenService.onState = { updateStatus() }
+        McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools)
         updateStatus()
         appendLog("KODOS ready.\nTry: open Gmail · what's on the screen · search youtube for lofi · go to example.com")
     }
@@ -221,6 +222,7 @@ class OverlayController(private val svc: KodosAccessibilityService) {
     }
 
     fun hide() {
+        McpServer.stop(); McpServer.onActivity = null
         ListenService.onState = null; ListenService.tools = null; pulse?.cancel(); scope.cancel(); player?.release()
         runCatching { wm.removeView(orb) }; runCatching { wm.removeView(panel) }
     }
@@ -318,7 +320,9 @@ class OverlayController(private val svc: KodosAccessibilityService) {
 
     /** Start or end the live OpenAI Realtime voice call. */
     /** Emergency stop: local commands, Claude, and any tool work in the live call. The call itself stays connected. */
-    private fun stopAll() { agent.stop(); ListenService.session?.cancelWork(); player?.release(); player = null; appendLog("■ everything stopped") }
+    fun startMcp() { McpServer.onActivity = { s -> scope.launch { appendLog(s) } }; McpServer.start(svc, tools) }
+
+    private fun stopAll() { McpServer.cancelAll(); agent.stop(); ListenService.session?.cancelWork(); player?.release(); player = null; appendLog("■ everything stopped") }
 
     private fun toggleListening() {
         val wasRunning = ListenService.running

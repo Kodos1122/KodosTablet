@@ -103,6 +103,23 @@ class MainActivity : Activity() {
             }, lp().margins(this@MainActivity, t = 8))
         }
 
+        // ---- CLI engines (local MCP server) ----
+        val mcpInfo = label("", 13f, K.MUTED).apply { setLineSpacing(0f, 1.3f) }
+        lateinit var mcpToggle: Button
+        fun mcpRender() {
+            val on = McpServer.enabled(this)
+            mcpToggle.text = if (on) "Disable MCP server" else "Enable MCP server"
+            mcpInfo.text = if (on) "Listening on 127.0.0.1:${McpServer.PORT} (this tablet only). Bearer token: ${McpServer.token(this)}" else "Off. When on, Claude Code / Codex CLI running in Termux on this tablet can observe and control the screen through MCP."
+        }
+        mcpToggle = button("", "primary") { McpServer.setEnabled(this, !McpServer.enabled(this)); if (!McpServer.enabled(this)) McpServer.stop() else KodosAccessibilityService.instance?.overlayController()?.startMcp(); mcpRender() }
+        val mcpCard = card().apply {
+            addView(caption("CLI engines (MCP)"))
+            addView(mcpInfo, lp().margins(this@MainActivity, t = 8))
+            addView(mcpToggle, lp().margins(this@MainActivity, t = 12))
+            addView(button("New token") { McpServer.rotateToken(this@MainActivity); McpServer.stop(); KodosAccessibilityService.instance?.overlayController()?.startMcp(); mcpRender() }, lp().margins(this@MainActivity, t = 8))
+        }
+        mcpRender()
+
         // ---- System status ----
         a11y = statusRow("Accessibility", "Enable") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         mic = statusRow("Microphone", "Grant") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1) }
@@ -121,7 +138,7 @@ class MainActivity : Activity() {
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf<View>(header, connectCard, callCard, keysCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
+            listOf<View>(header, connectCard, callCard, keysCard, mcpCard, statusCard, guide).forEachIndexed { i, v -> addView(v, lp().margins(this@MainActivity, t = if (i == 0) 0 else 16)) }
         }
         val frame = FrameLayout(this).apply { addView(column, FrameLayout.LayoutParams(dp(560), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL)) }
         val scroll = ScrollView(this).apply {
